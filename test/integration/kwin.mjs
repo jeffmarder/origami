@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 const dir = process.env.SANDBOX_DIR;
 const logFile = process.env.SANDBOX_KWIN_LOG;
 if (!dir || !logFile) {
-    throw new Error("run these tests with: tools/sandbox -- node --test test/integration/");
+    throw new Error("run these tests with: npm run test:integration");
 }
 
 export const settle = () => sleep(350);
@@ -44,8 +44,8 @@ export async function evalInKWin(code, wait = 150) {
 export async function state() {
     const [line] = await evalInKWin(`
         const ws = workspace.stackingOrder.filter(w => w.normalWindow && w.pid !== -1);
-        const out = { order: ws.map(w => w.caption).join(" < "), active: workspace.activeWindow ? workspace.activeWindow.caption : null };
-        for (const w of ws) out[w.caption] = { geo: [w.x, w.y, w.width, w.height], max: w.maximizeMode, min: w.minimized, tiled: !!w.tile, desks: w.desktops.map(d => d.name).join(",") };
+        const out = { screens: workspace.screens.length, order: ws.map(w => w.caption).join(" < "), active: workspace.activeWindow ? workspace.activeWindow.caption : null };
+        for (const w of ws) out[w.caption] = { geo: [w.x, w.y, w.width, w.height], max: w.maximizeMode, min: w.minimized, tiled: !!w.tile, output: w.output.name, desks: w.desktops.map(d => d.name).join(",") };
         print(JSON.stringify(out));`);
     return JSON.parse(line);
 }
@@ -60,6 +60,12 @@ export const activate = caption => onWindow(caption, "workspace.activeWindow = w
 export async function shortcut(name) {
     execFileSync("qdbus6", ["org.kde.kglobalaccel", "/component/kwin",
         "org.kde.kglobalaccel.Component.invokeShortcut", name]);
+    await settle();
+}
+
+// Drive the pointer; see tools/pointer for the actions.
+export async function pointer(...actions) {
+    execFileSync(join(root, "tools/pointer"), actions.map(String), { stdio: ["ignore", "ignore", "inherit"] });
     await settle();
 }
 
@@ -92,12 +98,14 @@ export function closeAll() {
 }
 
 export async function loadOrigami() {
+    const started = () => readFileSync(logFile, "utf8").split("origami: started").length;
+    const before = started();
     const id = qdbus("/Scripting", "org.kde.kwin.Scripting.loadDeclarativeScript",
         join(root, "package/contents/ui/main.qml"), "origami");
     qdbus(`/Scripting/Script${id}`, "org.kde.kwin.Script.run");
     await settle();
     const log = readFileSync(logFile, "utf8");
-    if (!log.includes("origami: started")) {
+    if (started() === before) {
         throw new Error("the script did not start:\n" + log.split("\n").filter(l => /kwin_scripting|\.qml|\.mjs/.test(l)).join("\n"));
     }
 }

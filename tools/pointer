@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Move and click the pointer in the sandbox compositor.
+
+    tools/pointer ACTION...        (run inside tools/sandbox)
+
+Actions, executed in order:
+    move X Y          jump to a position (global coordinates)
+    glide X Y         move there in small steps
+    down | up         press or release the left button
+    sleep SECONDS
+
+Example, dragging a window edge 200 px to the right:
+    tools/pointer move 960 500 down glide 1160 500 up
+
+KWin hands out an emulated-input connection (libei) over D-Bus on
+org.kde.KWin /org/kde/KWin/EIS/RemoteDesktop. That is the interface the desktop portal
+uses for remote control; here it is called directly, on the sandbox's private bus.
+"""
+import ctypes
+import os
+import select
+import sys
+import time
+
+from PySide6.QtCore import QCoreApplication
+from PySide6.QtDBus import QDBusConnection, QDBusInterface, QDBusMessage
+
+POINTER_PORTAL_CAPABILITY = 2
+CAP_POINTER, CAP_POINTER_ABSOLUTE, CAP_BUTTON = 1 << 0, 1 << 1, 1 << 5
+EV_DISCONNECT, EV_SEAT_ADDED, EV_DEVICE_ADDED, EV_DEVICE_RESUMED = 2, 3, 5, 8
+BTN_LEFT = 0x110
+STEP_PX, STEP_SECONDS = 10, 0.01
+
+ei_lib = ctypes.CDLL("libei.so.1")
+P = ctypes.c_void_p
+for name, restype, argtypes in [
+    ("ei_new_sender", P, [P]),
+    ("ei_setup_backend_fd", ctypes.c_int, [P, ctypes.c_int]),
+    ("ei_get_fd", ctypes.c_int, [P]),
+    ("ei_dispatch", None, [P]),
+    ("ei_get_event", P, [P]),
+    ("ei_event_get_type", ctypes.c_int, [P]),
+    ("ei_event_get_seat", P, [P]),
+    ("ei_event_get_device", P, [P]),
+    ("ei_event_unref", P, [P]),
+    ("ei_device_ref", P, [P]),
+    ("ei_device_has_capability", ctypes.c_bool, [P, ctypes.c_int]),
+    ("ei_device_start_emulating", None, [P, ctypes.c_uint32]),
+    ("ei_device_pointer_motion_absolute", None, [P, ctypes.c_double, ctypes.c_double]),
+    ("ei_device_button_button", None, [P, ctypes.c_uint32, ctypes.c_bool]),
+    ("ei_device_frame", None, [P, ctypes.c_uint64]),
+    ("ei_now", ctypes.c_uint64, [P]),
+]:
+    fn = getattr(ei_lib, name)
+    fn.restype, fn.argtypes = restype, argtypes
+ei_lib.ei_seat_bind_capabilities.restype = None  # variadic, ends with a null
+
+
+def connect():
+    """Returns (ei context, absolute pointer device). Keeps the D-Bus name alive."""
+    bus = QDBusConnection.sessionBus()
+    iface = QDBusInterface("org.kde.KWin", "/org/kde/KWin/EIS/RemoteDesktop",
+                           "org.kde.KWin.EIS.RemoteDesktop", bus)
+    reply = iface.call("connectToEIS", POINTER_PORTAL_CAPABILITY)
+    if reply.type() != QDBusMessage.MessageType.ReplyMessage:
+        sys.exit(f"pointer: connectToEIS failed: {reply.errorMessage()}")
+    fd = os.dup(reply.arguments()[0].fileDescriptor())
+    ei = ei_lib.ei_new_sender(None)
+    if ei_lib.ei_setup_backend_fd(ei, fd) != 0:
+        sys.exit("pointer: libei refused the connection")
+    poller = select.poll()
+    poller.register(ei_lib.ei_get_fd(ei), select.POLLIN)
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        poller.poll(100)
+        ei_lib.ei_dispatch(ei)
+        while event := ei_lib.ei_get_event(ei):
+            kind = ei_lib.ei_event_get_type(event)
+            device = None
+            if kind == EV_SEAT_ADDED:
+                ei_lib.ei_seat_bind_capabilities(
+                    P(ei_lib.ei_event_get_seat(event)), ctypes.c_int(CAP_POINTER),
+                    ctypes.c_int(CAP_POINTER_ABSOLUTE), ctypes.c_int(CAP_BUTTON), P(None))
+            elif kind == EV_DEVICE_RESUMED:
+                candidate = ei_lib.ei_event_get_device(event)
+                if ei_lib.ei_device_has_capability(candidate, CAP_POINTER_ABSOLUTE):
+                    device = ei_lib.ei_device_ref(candidate)
+            elif kind == EV_DISCONNECT:
+                sys.exit("pointer: KWin closed the connection")
+            ei_lib.ei_event_unref(event)
+            if device:
+                ei_lib.ei_device_start_emulating(device, 1)
+                return ei, device, bus
+    sys.exit("pointer: no absolute pointer device was offered")
+
+
+def main(actions):
+    app = QCoreApplication(sys.argv[:1])
+    ei, device, _bus = connect()
+    position = None
+
+    def frame():
+        ei_lib.ei_device_frame(device, ei_lib.ei_now(ei))
+        ei_lib.ei_dispatch(ei)
+        time.sleep(STEP_SECONDS)
+
+    def move(x, y):
+        nonlocal position
+        ei_lib.ei_device_pointer_motion_absolute(device, x, y)
+        position = (x, y)
+        frame()
+
+    i = 0
+    while i < len(actions):
+        action = actions[i]
+        if action in ("move", "glide"):
+            x, y = float(actions[i + 1]), float(actions[i + 2])
+            i += 2
+            if action == "glide" and position:
+                x0, y0 = position
+                steps = max(1, int(max(abs(x - x0), abs(y - y0)) // STEP_PX))
+                for n in range(1, steps):
+                    move(x0 + (x - x0) * n / steps, y0 + (y - y0) * n / steps)
+            move(x, y)
+        elif action in ("down", "up"):
+            ei_lib.ei_device_button_button(device, BTN_LEFT, action == "down")
+            frame()
+        elif action == "sleep":
+            time.sleep(float(actions[i + 1]))
+            i += 1
+        else:
+            sys.exit(f"pointer: unknown action {action}")
+        i += 1
+    time.sleep(0.1)
+    ei_lib.ei_dispatch(ei)
+    del app
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        sys.exit(__doc__)
+    main(sys.argv[1:])

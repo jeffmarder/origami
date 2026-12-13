@@ -186,6 +186,23 @@ test("pair lifecycle in the sandbox compositor", async t => {
         await kwin.settle();
     });
 
+    await t.test("a member sent to another output takes the pair there", async t => {
+        if ((await kwin.state()).screens < 2) {
+            t.skip("needs tools/sandbox --outputs 2");
+            return;
+        }
+        await kwin.onWindow("B", "workspace.sendClientToScreen(w, workspace.screens[1]);");
+        let s = await kwin.state();
+        assert.deepEqual(s.B.geo, [1920, 0, 820, 1080]);
+        assert.deepEqual(s.W2.geo, [2740, 0, 1100, 1080]);
+        assert.equal(s.W2.output, s.B.output);
+        assert.notEqual(s.A.output, s.B.output);
+        await kwin.onWindow("W2", "workspace.sendClientToScreen(w, workspace.screens[0]);");
+        s = await kwin.state();
+        assert.deepEqual(s.B.geo, [0, 0, 820, 1080]);
+        assert.deepEqual(s.W2.geo, [820, 0, 1100, 1080]);
+    });
+
     await t.test("dissolve all separates every pair and closes nothing", async () => {
         await kwin.activate("A");
         // A was expanded when C closed. Un-maximizing it gives KWin's restore geometry,

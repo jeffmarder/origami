@@ -23,7 +23,8 @@ export class FakeSignal {
 
 const SIGNALS = ["interactiveMoveResizeStarted", "interactiveMoveResizeStepped",
     "interactiveMoveResizeFinished", "maximizedChanged", "fullScreenChanged", "tileChanged",
-    "frameGeometryChanged", "desktopsChanged"];
+    "frameGeometryChanged", "desktopsChanged",
+    "outputChanged"];
 
 let nextId = 1;
 
@@ -64,6 +65,24 @@ export class FakeWindow {
         this.sets++;
         this.geometry = { x: g.x, y: g.y, width: g.width, height: g.height };
         this.frameGeometryChanged.emit();
+        this.updateOutput();
+    }
+
+    // As in KWin, a window belongs to the output its centre is on.
+    updateOutput() {
+        const cx = this.geometry.x + this.geometry.width / 2;
+        const output = this.workspace.outputs.find(o => cx >= o.area.x && cx < o.area.x + o.area.width);
+        if (output && output !== this.output) {
+            this.output = output;
+            this.outputChanged.emit();
+        }
+    }
+
+    // What "move to next screen" does: same place relative to the other output.
+    sendToOutput(output) {
+        this.geometry = { ...this.geometry, x: this.geometry.x - this.output.area.x + output.area.x };
+        this.output = output;
+        this.outputChanged.emit();
     }
 
     setMaximize(vertical, horizontal) {
@@ -93,6 +112,26 @@ export class FakeWindow {
         this.interactiveMoveResizeFinished.emit();
     }
 
+    // As userResize, but the way KWin behaves with a real client: the frame geometry
+    // trails the pointer, because it only changes once the client has drawn the new size.
+    // At each step, and when the drag ends, it still shows the step before.
+    userResizeLagging(steps) {
+        this.resize = true;
+        this.interactiveMoveResizeStarted.emit();
+        let previous = null;
+        for (const step of steps) {
+            if (previous) {
+                this.geometry = { ...previous };
+            }
+            this.interactiveMoveResizeStepped.emit(step);
+            previous = step;
+        }
+        this.resize = false;
+        this.interactiveMoveResizeFinished.emit();
+        this.geometry = { ...previous };
+        this.frameGeometryChanged.emit();
+    }
+
     userMove(x, y) {
         this.move = true;
         this.interactiveMoveResizeStarted.emit();
@@ -110,7 +149,8 @@ export class FakeWindow {
 export class FakeWorkspace {
     constructor(area = { x: 0, y: 0, width: 1920, height: 1080 }) {
         this.area = area;
-        this.output = { name: "fake-0" };
+        this.output = { name: "fake-0", area };
+        this.outputs = [this.output];
         this.currentDesktop = { name: "Desktop 1" };
         this.stackingOrder = []; // bottom first, as in KWin
         this.activeWindow = null;
@@ -119,8 +159,14 @@ export class FakeWorkspace {
         this.raises = 0;
     }
 
-    clientArea() {
-        return { ...this.area };
+    clientArea(option, w) {
+        return { ...w.output.area };
+    }
+
+    addOutput(name, area) {
+        const output = { name, area };
+        this.outputs.push(output);
+        return output;
     }
 
     raiseWindow(w) {

@@ -164,6 +164,17 @@ test("resizing the left member's edge moves the right member with it", () => {
     assert.equal(c.model.pairs[0].ratio, 0.625);
 });
 
+test("the divider ends where the pointer was, though the window's geometry trails it", () => {
+    const { a, b } = paired();
+    a.userResizeLagging([
+        { x: 0, y: 0, width: 1000, height: 1080 },
+        { x: 0, y: 0, width: 1100, height: 1080 },
+        { x: 0, y: 0, width: 1160, height: 1080 },
+    ]);
+    assert.deepEqual(a.frameGeometry, { x: 0, y: 0, width: 1160, height: 1080 });
+    assert.deepEqual(b.frameGeometry, { x: 1160, y: 0, width: 760, height: 1080 });
+});
+
 test("resizing the right member's edge moves the left member with it", () => {
     const { a, b } = paired();
     b.userResize({ x: 480, y: 0, width: 1440, height: 1080 });
@@ -270,6 +281,32 @@ test("a member sent to another desktop takes its partner along and stays paired"
     assert.deepEqual(a.frameGeometry, LEFT);
     assert.deepEqual(b.frameGeometry, RIGHT);
     assert.ok(top);
+});
+
+test("a member sent to another output takes the pair there", () => {
+    const { ws, c, a, b } = paired();
+    const second = ws.addOutput("fake-1", { x: 1920, y: 0, width: 2560, height: 1440 });
+    b.sendToOutput(second);
+    assert.equal(c.model.pairs.length, 1);
+    assert.deepEqual(a.frameGeometry, { x: 1920, y: 0, width: 1280, height: 1440 });
+    assert.deepEqual(b.frameGeometry, { x: 3200, y: 0, width: 1280, height: 1440 });
+    assert.equal(a.output, second);
+    // And back, led by the other member.
+    a.sendToOutput(ws.output);
+    assert.deepEqual(a.frameGeometry, LEFT);
+    assert.deepEqual(b.frameGeometry, RIGHT);
+});
+
+test("a maximized member sent to another output brings the pair along when restored", () => {
+    const { ws, a, b } = paired();
+    const second = ws.addOutput("fake-1", { x: 1920, y: 0, width: 1920, height: 1080 });
+    a.setMaximize(true, true);
+    a.sendToOutput(second);
+    assert.deepEqual(b.frameGeometry, RIGHT, "nothing moves while the pair is suspended");
+    a.restoreGeometry = { x: 1920, y: 0, width: 960, height: 1080 };
+    a.setMaximize(false, false);
+    assert.deepEqual(a.frameGeometry, { x: 1920, y: 0, width: 960, height: 1080 });
+    assert.deepEqual(b.frameGeometry, { x: 2880, y: 0, width: 960, height: 1080 });
 });
 
 test("a member put on all desktops takes its partner along", () => {

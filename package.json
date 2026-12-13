@@ -4,6 +4,6 @@
     "type": "module",
     "scripts": {
         "test": "node --test test/unit/",
-        "test:integration": "tools/sandbox -- node --test test/integration/"
+        "test:integration": "tools/sandbox --outputs 2 -- node --test --test-concurrency=1 test/integration/"
     }
 }

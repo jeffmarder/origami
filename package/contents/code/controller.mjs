@@ -18,6 +18,7 @@ export class Controller {
         this.links = new Map(); // id -> [[signal, handler]], for paired windows
         this.before = new Map(); // id -> state before pairing
         this.interaction = new Map(); // id -> "move" | "resize", while the user drags
+        this.requested = new Map(); // id -> geometry the user's drag last asked for
         this.history = []; // eligible windows, most recently active first
         this.globalLinks = [];
     }
@@ -43,6 +44,7 @@ export class Controller {
         this.windows.clear();
         this.before.clear();
         this.interaction.clear();
+        this.requested.clear();
         this.history = [];
         this.log("stopped");
     }
@@ -111,13 +113,14 @@ export class Controller {
         return [this.windows.get(pair.a), this.windows.get(pair.b)];
     }
 
-    // Give both members their geometry. Returns false if the pair had to be released.
-    apply(pair) {
+    // Give both members their geometry, in the working area of the output `anchor` is
+    // on. Returns false if the pair had to be released.
+    apply(pair, anchor = this.windows.get(pair.a)) {
         if (pair.suspended) {
             return true;
         }
         const [a, b] = this.members(pair);
-        const area = this.workspace.clientArea(this.maximizeArea, a);
+        const area = this.workspace.clientArea(this.maximizeArea, anchor);
         const resolved = resolvePair(area, pair.orientation, pair.ratio, a.minSize, b.minSize);
         if (!resolved) {
             this.log(`pair ${pair.id}: the members do not fit, releasing`);
@@ -174,6 +177,7 @@ export class Controller {
         this.windows.delete(id(w));
         this.before.delete(id(w));
         this.interaction.delete(id(w));
+        this.requested.delete(id(w));
     }
 
     // Raise the partner of `w` to just below it, so the pair shows as a unit.
@@ -237,23 +241,34 @@ export class Controller {
     }
 
     // While the user drags a member's edge, the partner follows.
-    onMoveResizeStepped(w) {
+    //
+    // The signal carries the geometry the drag asks for. The window's frameGeometry
+    // trails it, because it only changes once the client has drawn the new size, and it
+    // is still behind when the drag ends. So the requested geometry is what counts.
+    onMoveResizeStepped(w, geometry) {
         const pair = this.model.pairOf(id(w));
         if (!pair || pair.suspended || this.interaction.get(id(w)) !== "resize") {
             return;
         }
+        this.requested.set(id(w), rect(geometry ?? w.frameGeometry));
         this.followResize(pair, w, { settle: false });
     }
 
     onMoveResizeFinished(w) {
         const mode = this.interaction.get(id(w));
         this.interaction.delete(id(w));
+        const requested = this.requested.get(id(w));
+        this.requested.delete(id(w));
         const pair = this.model.pairOf(id(w));
         if (!pair || pair.suspended) {
             return;
         }
         if (mode === "resize") {
+            if (requested) {
+                this.requested.set(id(w), requested);
+            }
             this.followResize(pair, w, { settle: true });
+            this.requested.delete(id(w));
         } else if (mode === "move") {
             // The user dragged a member out: it stays where they put it, and the
             // member left behind takes the whole working area.
@@ -269,7 +284,8 @@ export class Controller {
         const [a, b] = this.members(pair);
         const member = w === a ? "a" : "b";
         const area = this.workspace.clientArea(this.maximizeArea, a);
-        this.model.setRatio(pair, ratioFromMember(area, pair.orientation, member, w.frameGeometry));
+        const geometry = this.requested.get(id(w)) ?? w.frameGeometry;
+        this.model.setRatio(pair, ratioFromMember(area, pair.orientation, member, geometry));
         if (settle) {
             this.apply(pair);
             return;
@@ -293,9 +309,20 @@ export class Controller {
         }
         pair.suspended = suspended;
         this.log(`pair ${pair.id}: ${suspended ? "suspended" : "resumed"}`);
-        if (!suspended && this.apply(pair)) {
+        if (!suspended && this.apply(pair, w)) {
             this.raiseTogether(w);
         }
+    }
+
+    // A member was sent to another output: the pair is laid out again there, which
+    // brings the partner over. A drag between outputs is left to the end of the drag.
+    onOutputChanged(w) {
+        const pair = this.model.pairOf(id(w));
+        if (!pair || this.interaction.has(id(w))) {
+            return;
+        }
+        this.log(`pair ${pair.id}: ${w.caption} is now on ${w.output.name}`);
+        this.apply(pair, w);
     }
 
     // A member was sent to another virtual desktop: its partner goes with it, so the
@@ -336,12 +363,13 @@ export class Controller {
         for (const w of this.members(pair)) {
             const links = [];
             this.connect(links, w.interactiveMoveResizeStarted, () => this.onMoveResizeStarted(w));
-            this.connect(links, w.interactiveMoveResizeStepped, () => this.onMoveResizeStepped(w));
+            this.connect(links, w.interactiveMoveResizeStepped, g => this.onMoveResizeStepped(w, g));
             this.connect(links, w.interactiveMoveResizeFinished, () => this.onMoveResizeFinished(w));
             this.connect(links, w.maximizedChanged, () => this.onPresentationChanged(w));
             this.connect(links, w.fullScreenChanged, () => this.onPresentationChanged(w));
             this.connect(links, w.tileChanged, () => this.onTileChanged(w));
             this.connect(links, w.desktopsChanged, () => this.onDesktopsChanged(w));
+            this.connect(links, w.outputChanged, () => this.onOutputChanged(w));
             this.links.set(id(w), links);
         }
     }
