@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Controller } from "../../package/contents/code/controller.mjs";
 import { FakeWorkspace } from "./fakes.mjs";
+import { makeConfig } from "../../package/contents/code/focus.mjs";
 
 const LEFT = { x: 0, y: 0, width: 960, height: 1080 };
 const RIGHT = { x: 960, y: 0, width: 960, height: 1080 };
@@ -395,7 +396,7 @@ test("stopping disconnects everything and leaves windows where they are", () => 
     assert.deepEqual(a.frameGeometry, LEFT);
     assert.deepEqual(b.frameGeometry, RIGHT);
     assert.equal(a.linked + b.linked, 0);
-    assert.equal(ws.windowActivated.count + ws.windowRemoved.count, 0);
+    assert.equal(ws.windowActivated.count + ws.windowRemoved.count + ws.windowAdded.count, 0);
     const raises = ws.raises;
     ws.open("C");
     ws.activate(a);
@@ -411,4 +412,94 @@ test("windows already open when the script starts can be paired", () => {
     assert.equal(c.pairActive(), true);
     assert.deepEqual(a.frameGeometry, LEFT);
     assert.deepEqual(b.frameGeometry, RIGHT);
+});
+
+// --- Focus -------------------------------------------------------------------------
+
+function focused(config = {}) {
+    const ws = new FakeWorkspace();
+    const c = new Controller({ workspace: ws, maximizeArea: 2, config: makeConfig(config) });
+    c.start();
+    return { ws, c };
+}
+
+test("with Focus on, an ordinary new window opens maximized", () => {
+    const { ws } = focused();
+    const a = ws.open("A", { x: 100, y: 100, width: 640, height: 480 });
+    assert.equal(a.maximizeMode, 3);
+    assert.deepEqual(a.frameGeometry, FULL);
+    a.setMaximize(false, false);
+    assert.deepEqual(a.frameGeometry, { x: 100, y: 100, width: 640, height: 480 }, "it un-maximizes to the size it opened with");
+});
+
+test("a window whose class is on the float list is left alone", () => {
+    const { ws } = focused();
+    const d = ws.open("Dolphin", undefined, { resourceClass: "org.kde.dolphin" });
+    assert.equal(d.maximizeMode, 0);
+    assert.equal(d.sets, 0);
+});
+
+test("dialogs, fixed-size windows and the compositor's own surfaces are left alone", () => {
+    const { ws } = focused();
+    for (const props of [{ transient: true }, { maximizable: false }, { resizeable: false },
+        { pid: -1 }, { specialWindow: true }, { normalWindow: false }]) {
+        assert.equal(ws.open("w", undefined, props).maximizeMode, 0, JSON.stringify(props));
+    }
+});
+
+test("a window that arrives fullscreen or minimized is left alone", () => {
+    const { ws } = focused();
+    assert.equal(ws.open("F", undefined, { fullScreen: true }).maximizeMode, 0);
+    assert.equal(ws.open("M", undefined, { minimized: true }).maximizeMode, 0);
+});
+
+test("windows already open when the script starts are not maximized", () => {
+    const ws = new FakeWorkspace();
+    const a = ws.open("A");
+    new Controller({ workspace: ws, maximizeArea: 2, config: makeConfig() }).start();
+    assert.equal(a.maximizeMode, 0);
+});
+
+test("with Focus off nothing is maximized", () => {
+    const { ws } = focused({ focus: false });
+    assert.equal(ws.open("A").maximizeMode, 0);
+});
+
+test("a settings change applies to windows opened afterwards only", () => {
+    const { ws, c } = focused();
+    const a = ws.open("A");
+    c.setConfig(makeConfig({ floatClasses: "org.example.app" }));
+    const b = ws.open("B");
+    assert.equal(a.maximizeMode, 3);
+    assert.equal(b.maximizeMode, 0);
+    c.setConfig(makeConfig({ focus: false, floatClasses: "" }));
+    assert.equal(ws.open("C").maximizeMode, 0);
+});
+
+test("a new maximized window opens over a pair without disturbing it", () => {
+    const { ws, c } = focused({ floatClasses: "floaty" });
+    const a = ws.open("A", { x: 0, y: 0, width: 600, height: 400 }, { resourceClass: "floaty" });
+    const b = ws.open("B", { x: 700, y: 0, width: 600, height: 400 }, { resourceClass: "floaty" });
+    c.pairActive();
+    const sets = a.sets + b.sets;
+    const top = ws.open("C");
+    assert.equal(top.maximizeMode, 3);
+    assert.deepEqual(a.frameGeometry, LEFT);
+    assert.deepEqual(b.frameGeometry, RIGHT);
+    assert.equal(a.sets + b.sets, sets);
+    assert.equal(c.model.pairs[0].suspended, false);
+    ws.activate(a);
+    assert.equal(ws.order, "C < B < A");
+});
+
+test("two windows that Focus maximized can be paired and go back to maximized", () => {
+    const { ws, c } = focused();
+    const a = ws.open("A", { x: 100, y: 100, width: 640, height: 480 });
+    const b = ws.open("B", { x: 300, y: 100, width: 640, height: 480 });
+    assert.equal(c.pairActive(), true);
+    assert.equal(a.frameGeometry.width + b.frameGeometry.width, 1920);
+    assert.equal(a.maximizeMode + b.maximizeMode, 0);
+    c.unpairActive();
+    assert.equal(a.maximizeMode, 3);
+    assert.equal(b.maximizeMode, 3);
 });

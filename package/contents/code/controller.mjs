@@ -5,11 +5,14 @@
 
 import { Model } from "./model.mjs";
 import { resolvePair, ratioFromMember, rect, sameRect } from "./layout.mjs";
+import { classMatches, makeConfig } from "./focus.mjs";
 
 const MAXIMIZE_FULL = 3; // KWin::MaximizeFull
 
 export class Controller {
-    constructor({ workspace, maximizeArea, log = () => {} }) {
+    // `config` is what makeConfig() returns. Without one, Focus is off.
+    constructor({ workspace, maximizeArea, log = () => {}, config = makeConfig({ focus: false }) }) {
+        this.config = config;
         this.workspace = workspace;
         this.maximizeArea = maximizeArea;
         this.log = log;
@@ -29,6 +32,7 @@ export class Controller {
         if (ws.activeWindow) {
             this.noteActivated(ws.activeWindow);
         }
+        this.connect(this.globalLinks, ws.windowAdded, w => this.onAdded(w));
         this.connect(this.globalLinks, ws.windowActivated, w => this.onActivated(w));
         this.connect(this.globalLinks, ws.windowRemoved, w => this.onRemoved(w));
         this.log("started");
@@ -47,6 +51,11 @@ export class Controller {
         this.requested.clear();
         this.history = [];
         this.log("stopped");
+    }
+
+    // Settings changed. Windows that are already open stay as they are.
+    setConfig(config) {
+        this.config = config;
     }
 
     // --- actions -----------------------------------------------------------------
@@ -206,6 +215,22 @@ export class Controller {
         // QML surfaces) also report normalWindow.
         return w.normalWindow && !w.transient && !w.specialWindow && w.pid !== -1
             && w.moveable && w.resizeable && !w.fullScreen && !w.deleted;
+    }
+
+    // Focus: an ordinary application window opens maximized, unless its class is on the
+    // float list. A window that already arrives maximized, fullscreen or minimized was
+    // put that way by the application or a window rule and is left alone.
+    wantsFocus(w) {
+        return this.config.focus && this.eligible(w) && w.maximizable
+            && w.maximizeMode === 0 && !w.minimized
+            && !classMatches(this.config.floatClasses, w.resourceClass);
+    }
+
+    onAdded(w) {
+        if (this.wantsFocus(w)) {
+            this.log(`focus: maximizing ${w.caption} (${w.resourceClass})`);
+            w.setMaximize(true, true);
+        }
     }
 
     noteActivated(w) {

@@ -45,7 +45,7 @@ export async function state() {
     const [line] = await evalInKWin(`
         const ws = workspace.stackingOrder.filter(w => w.normalWindow && w.pid !== -1);
         const out = { screens: workspace.screens.length, order: ws.map(w => w.caption).join(" < "), active: workspace.activeWindow ? workspace.activeWindow.caption : null };
-        for (const w of ws) out[w.caption] = { geo: [w.x, w.y, w.width, w.height], max: w.maximizeMode, min: w.minimized, tiled: !!w.tile, output: w.output.name, desks: w.desktops.map(d => d.name).join(",") };
+        for (const w of ws) out[w.caption] = { cls: w.resourceClass, geo: [w.x, w.y, w.width, w.height], max: w.maximizeMode, min: w.minimized, tiled: !!w.tile, output: w.output.name, desks: w.desktops.map(d => d.name).join(",") };
         print(JSON.stringify(out));`);
     return JSON.parse(line);
 }
@@ -70,6 +70,29 @@ export async function pointer(...actions) {
 }
 
 const clients = new Map();
+
+// Write the script's settings and have KWin read them again.
+export async function configure(settings) {
+    for (const [key, value] of Object.entries(settings)) {
+        execFileSync("kwriteconfig6", ["--file", "kwinrc", "--group", "Script-origami", "--key", key, String(value)]);
+    }
+    qdbus("/KWin", "org.kde.KWin.reconfigure");
+    await settle();
+}
+
+// Start any program as a client and wait for a window with this caption.
+export async function openApp(caption, command, ...args) {
+    const child = spawn(command, args, { stdio: "ignore" });
+    clients.set(caption, child);
+    for (let i = 0; i < 80; i++) {
+        await sleep(100);
+        if ((await state())[caption]) {
+            await settle();
+            return;
+        }
+    }
+    throw new Error(`window ${caption} did not appear`);
+}
 
 export async function open(caption, ...min) {
     const child = spawn("qml6", [join(root, "tools/testwindow.qml"), "--", caption, ...min.map(String)], { stdio: "ignore" });

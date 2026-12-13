@@ -13,6 +13,7 @@ const FULL = [0, 0, 1920, 1080];
 after(() => kwin.closeAll());
 
 test("pair lifecycle in the sandbox compositor", async t => {
+    await kwin.configure({ focus: false }); // these steps place windows by hand
     await kwin.loadOrigami();
     await kwin.open("A");
     await kwin.open("B");

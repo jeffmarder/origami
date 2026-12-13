@@ -41,6 +41,7 @@ export class FakeWindow {
         }
         Object.assign(this, {
             normalWindow: true, transient: false, specialWindow: false, pid: 1000,
+            resourceClass: "org.example.app", maximizable: true,
             moveable: true, resizeable: true, fullScreen: false, deleted: false,
             minimized: false, onAllDesktops: false, maximizeMode: 0, tile: null,
             move: false, resize: false, minSize: { width: 0, height: 0 },
@@ -154,6 +155,7 @@ export class FakeWorkspace {
         this.currentDesktop = { name: "Desktop 1" };
         this.stackingOrder = []; // bottom first, as in KWin
         this.activeWindow = null;
+        this.windowAdded = new FakeSignal();
         this.windowActivated = new FakeSignal();
         this.windowRemoved = new FakeSignal();
         this.raises = 0;
@@ -178,6 +180,7 @@ export class FakeWorkspace {
     open(caption, geometry = { x: 100, y: 100, width: 640, height: 480 }, props = {}) {
         const w = new FakeWindow(this, caption, geometry, props);
         this.stackingOrder.push(w);
+        this.windowAdded.emit(w);
         this.activate(w);
         return w;
     }

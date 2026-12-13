@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Focus: which new windows open maximized. The answer comes from a list of window
+// classes the user can read and change, not from guessing by size or type.
+
+// Classes left floating by default. An entry matches a window class that equals it or
+// ends in ".entry", so "dolphin" covers "org.kde.dolphin".
+export const DEFAULT_FLOAT_CLASSES = [
+    "dolphin",
+    "kcalc",
+    "systemsettings",
+    "spectacle",
+    "yakuake",
+    "krunner",
+    "plasmashell",
+    "polkit-kde-authentication-agent-1",
+    "xwaylandvideobridge",
+];
+
+// The list as the user writes it in the settings: separated by commas or whitespace.
+export function parseClassList(text) {
+    return String(text).split(/[\s,]+/).map(entry => entry.toLowerCase()).filter(entry => entry !== "");
+}
+
+export function classMatches(list, windowClass) {
+    const cls = String(windowClass).toLowerCase();
+    return cls !== "" && list.some(entry => cls === entry || cls.endsWith("." + entry));
+}
+
+export function makeConfig({ focus = true, floatClasses = DEFAULT_FLOAT_CLASSES } = {}) {
+    return {
+        focus: focus === true || focus === "true",
+        floatClasses: typeof floatClasses === "string" ? parseClassList(floatClasses) : floatClasses.slice(),
+    };
+}

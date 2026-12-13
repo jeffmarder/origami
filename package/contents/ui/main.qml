@@ -2,21 +2,40 @@
 import QtQuick
 import org.kde.kwin
 import "../code/controller.mjs" as Origami
+import "../code/focus.mjs" as Focus
 
 Item {
     id: root
 
     property var controller: null
 
+    // Settings live in kwinrc, group [Script-origami]:
+    //   focus         true or false: open ordinary application windows maximized
+    //   floatClasses  window classes to leave floating, separated by commas or spaces
+    function readConfig() {
+        return Focus.makeConfig({
+            focus: KWin.readConfig("focus", true),
+            floatClasses: KWin.readConfig("floatClasses", Focus.DEFAULT_FLOAT_CLASSES.join(", ")),
+        });
+    }
+
     Component.onCompleted: {
         controller = new Origami.Controller({
             workspace: Workspace,
             maximizeArea: KWin.MaximizeArea,
             log: (...args) => console.log("origami:", ...args),
+            config: readConfig(),
         });
         controller.start();
     }
     Component.onDestruction: controller.stop()
+
+    Connections {
+        target: Options
+        function onConfigChanged() {
+            root.controller.setConfig(root.readConfig());
+        }
+    }
 
     ShortcutHandler {
         name: "OrigamiPair"
