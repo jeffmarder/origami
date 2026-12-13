@@ -48,6 +48,7 @@ if [ "${1:-}" != --inner ]; then
         SANDBOX_SETUP="$setup" \
         SANDBOX_HOST_DISPLAY="$host_runtime/$host_display" \
         QT_LOGGING_RULES='kwin_scripting.debug=true;js.debug=true' \
+        KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 \
         dbus-run-session -- "$0" -- --inner "$@" 3>&2 2>"$dir/session.log" || status=$?
     if [ $keep = 1 ]; then
         echo "sandbox: kept $dir" >&2

@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Save a picture of the sandbox compositor's active screen.
+
+    tools/screenshot FILE.png        (run inside tools/sandbox)
+
+Uses KWin's org.kde.KWin.ScreenShot2 interface. KWin only answers it for approved
+applications; tools/sandbox starts its compositor with the check switched off.
+"""
+import os
+import sys
+
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib  # noqa: E402
+
+from PySide6.QtGui import QImage  # noqa: E402
+
+
+def main(target):
+    read_fd, write_fd = os.pipe()
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    fds = Gio.UnixFDList.new()
+    handle = fds.append(write_fd)
+    options = GLib.Variant("a{sv}", {"include-cursor": GLib.Variant("b", False)})
+    reply, _ = bus.call_with_unix_fd_list_sync(
+        "org.kde.KWin", "/org/kde/KWin/ScreenShot2", "org.kde.KWin.ScreenShot2",
+        "CaptureActiveScreen", GLib.Variant.new_tuple(options, GLib.Variant.new_handle(handle)),
+        None, Gio.DBusCallFlags.NONE, 5000, fds, None)
+    os.close(write_fd)
+    info = reply.unpack()[0]
+    # Read the size announced in the reply, not until end of file: the descriptor list
+    # above keeps its own copy of the write end open.
+    wanted = info["stride"] * info["height"]
+    data = b""
+    with os.fdopen(read_fd, "rb") as pipe:
+        while len(data) < wanted:
+            chunk = pipe.read(wanted - len(data))
+            if not chunk:
+                sys.exit("screenshot: KWin closed the pipe early")
+            data += chunk
+    image = QImage(data, info["width"], info["height"], info["stride"], QImage.Format(info["format"]))
+    if not image.save(target):
+        sys.exit(f"screenshot: could not write {target}")
+    print(f"{target}: {info['width']}x{info['height']}")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    main(sys.argv[1])

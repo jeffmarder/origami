@@ -24,7 +24,7 @@ export class FakeSignal {
 const SIGNALS = ["interactiveMoveResizeStarted", "interactiveMoveResizeStepped",
     "interactiveMoveResizeFinished", "maximizedChanged", "fullScreenChanged", "tileChanged",
     "frameGeometryChanged", "desktopsChanged",
-    "outputChanged"];
+    "outputChanged", "maximizedAboutToChange"];
 
 let nextId = 1;
 
@@ -88,6 +88,10 @@ export class FakeWindow {
 
     setMaximize(vertical, horizontal) {
         const full = vertical && horizontal;
+        if (!this.applyingDeferred && full !== (this.maximizeMode === 3)) {
+            // KWin announces the change before the call returns (probes/14).
+            this.maximizedAboutToChange.emit(full ? 3 : 0);
+        }
         if (this.workspace.deferred && !this.applyingDeferred) {
             // As in KWin: the request is applied after the script's turn has ended.
             this.workspace.deferred.push(() => {
@@ -142,16 +146,24 @@ export class FakeWindow {
         this.frameGeometryChanged.emit();
     }
 
-    userMove(x, y) {
+    // Dragged by the title bar to x, y, held `grab` pixels from the window's left edge.
+    userMove(x, y, grab = this.geometry.width / 2) {
         this.move = true;
         this.interactiveMoveResizeStarted.emit();
         this.geometry = { ...this.geometry, x, y };
+        this.workspace.cursorPos = { x: x + grab, y: y + 10 };
         this.interactiveMoveResizeStepped.emit(this.geometry);
         this.move = false;
         this.interactiveMoveResizeFinished.emit();
     }
 
+    // Connections a pair makes to its members. The controller also watches every
+    // ordinary window for being maximized; that one is counted in allLinked only.
     get linked() {
+        return this.allLinked - this.maximizedAboutToChange.count;
+    }
+
+    get allLinked() {
         return SIGNALS.reduce((n, name) => n + this[name].count, 0);
     }
 }
@@ -164,6 +176,7 @@ export class FakeWorkspace {
         this.currentDesktop = { name: "Desktop 1" };
         this.stackingOrder = []; // bottom first, as in KWin
         this.activeWindow = null;
+        this.cursorPos = { x: 0, y: 0 };
         this.windowAdded = new FakeSignal();
         this.virtualScreenGeometryChanged = new FakeSignal();
         this.deferred = null; // set to [] to make setMaximize take effect on flush()

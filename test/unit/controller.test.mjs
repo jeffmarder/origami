@@ -260,10 +260,25 @@ test("a survivor that was maximized before the pair is simply maximized again", 
     a.setMaximize(true, true);
     const b = ws.open("B", { x: 700, y: 100, width: 640, height: 480 });
     c.pairActive();
+    ws.close(b);
+    assert.equal(a.maximizeMode, 3);
+    // The script saw it being maximized, so it knows where it floated.
+    a.setMaximize(false, false);
+    assert.deepEqual(a.frameGeometry, { x: 100, y: 100, width: 640, height: 480 });
+});
+
+test("a survivor that was already maximized when the script started keeps its half", () => {
+    const ws = new FakeWorkspace();
+    const a = ws.open("A");
+    a.setMaximize(true, true);
+    const c = new Controller({ workspace: ws, maximizeArea: 2 });
+    c.start();
+    const b = ws.open("B", { x: 700, y: 100, width: 640, height: 480 });
+    c.pairActive();
     const sets = a.sets;
     ws.close(b);
     assert.equal(a.maximizeMode, 3);
-    assert.equal(a.sets, sets);
+    assert.equal(a.sets, sets, "no floating geometry is known, none is written");
 });
 
 test("a member sent to another desktop takes its partner along and stays paired", () => {
@@ -340,9 +355,11 @@ test("closing an unpaired window changes nothing", () => {
 
 test("dragging a member away dissolves the pair and expands the other", () => {
     const { c, a, b } = paired();
-    b.userMove(300, 200);
+    b.userMove(300, 200); // held in the middle of its title bar
     assert.equal(c.model.pairs.length, 0);
-    assert.deepEqual(b.frameGeometry, { x: 300, y: 200, width: 960, height: 1080 });
+    // Back to the size it had before the pair, still under the pointer at the same
+    // relative spot: pointer at 780, half of 640 to its left.
+    assert.deepEqual(b.frameGeometry, { x: 460, y: 200, width: 640, height: 480 });
     assert.equal(a.maximizeMode, 3);
     assert.equal(a.linked + b.linked, 0);
     a.setMaximize(false, false);
@@ -395,7 +412,7 @@ test("stopping disconnects everything and leaves windows where they are", () => 
     c.stop();
     assert.deepEqual(a.frameGeometry, LEFT);
     assert.deepEqual(b.frameGeometry, RIGHT);
-    assert.equal(a.linked + b.linked, 0);
+    assert.equal(a.allLinked + b.allLinked, 0);
     assert.equal(ws.windowActivated.count + ws.windowRemoved.count + ws.windowAdded.count, 0);
     const raises = ws.raises;
     ws.open("C");
@@ -666,8 +683,7 @@ test("with Focus on, separating maximizes both members whatever shape they had",
     const konsole = ws.open("Konsole", { x: 100, y: 100, width: 800, height: 500 });
     const kate = ws.open("Kate", { x: 200, y: 150, width: 900, height: 600 });
     c.pairActive();
-    kate.userMove(300, 200); // dragged out: keeps its half shape, Konsole is maximized
-    assert.equal(kate.frameGeometry.width, 960);
+    kate.userMove(300, 200); // dragged out; Konsole is maximized
     assert.equal(konsole.maximizeMode, 3);
     ws.activate(konsole);
     ws.activate(kate);
@@ -713,4 +729,54 @@ test("a separated window on the float list goes back to its place, not maximized
     assert.equal(d.maximizeMode, 0);
     assert.deepEqual(d.frameGeometry, { x: 100, y: 100, width: 800, height: 500 });
     assert.equal(a.maximizeMode, 3);
+});
+
+// --- Floating geometry -------------------------------------------------------------
+
+test("a Focus-maximized window dragged out of a pair gets its floating size back", () => {
+    const { ws, c } = focused();
+    const a = ws.open("A", { x: 100, y: 100, width: 800, height: 500 });
+    const b = ws.open("B", { x: 200, y: 150, width: 900, height: 600 });
+    assert.equal(b.maximizeMode, 3);
+    c.pairActive();
+    const dragged = b.frameGeometry.x === 960 ? b : a;
+    const size = dragged === b ? [900, 600] : [800, 500];
+    dragged.userMove(400, 300);
+    assert.deepEqual([dragged.frameGeometry.width, dragged.frameGeometry.height], size);
+    assert.equal(dragged.frameGeometry.y, 300);
+    assert.equal(dragged.maximizeMode, 0);
+});
+
+test("a window dragged out by keyboard, pointer elsewhere, keeps its left edge", () => {
+    const { ws, a, b } = paired();
+    b.move = true;
+    b.interactiveMoveResizeStarted.emit();
+    b.geometry = { ...b.geometry, x: 500, y: 100 };
+    ws.cursorPos = { x: 5, y: 5 };
+    b.interactiveMoveResizeStepped.emit(b.geometry);
+    b.move = false;
+    b.interactiveMoveResizeFinished.emit();
+    assert.deepEqual(b.frameGeometry, { x: 500, y: 100, width: 640, height: 480 });
+    assert.equal(a.maximizeMode, 3);
+});
+
+test("maximizing a member of a pair does not overwrite where it floated", () => {
+    const { ws, c } = focused();
+    const a = ws.open("A", { x: 100, y: 100, width: 800, height: 500 });
+    const b = ws.open("B", { x: 200, y: 150, width: 900, height: 600 });
+    c.pairActive();
+    a.setMaximize(true, true); // the user suspends the pair
+    a.setMaximize(false, false);
+    ws.close(b);
+    a.setMaximize(false, false);
+    assert.deepEqual(a.frameGeometry, { x: 100, y: 100, width: 800, height: 500 });
+});
+
+test("stopping stops watching every window", () => {
+    const { ws, c } = focused();
+    const a = ws.open("A");
+    ws.open("B");
+    assert.equal(a.allLinked, 1);
+    c.stop();
+    assert.equal(a.allLinked, 0);
 });

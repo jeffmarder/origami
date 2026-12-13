@@ -73,7 +73,10 @@ test("pointer interaction with a pair", async t => {
         await kwin.activate("Q");
         await kwin.pointer("move", 1300, 12, "sleep", 0.2, "down", "glide", 1100, 212, "up");
         s = await kwin.state();
-        assert.deepEqual(s.Q.geo, [560, 200, 1160, 1080], "Q stays where it was dropped");
+        // Dropped with its top-left at 560,200 and the pointer at x=1100. It gets its size
+        // from before the pair (640x508) and stays under the pointer at the same relative
+        // spot: 1100 - (1100 - 560) * 640 / 1160 = 802.
+        assert.deepEqual(s.Q.geo, [802, 200, 640, 508], "Q is dropped at its earlier size");
         assert.equal(s.P.max, 3, "P takes the whole area");
         await kwin.onWindow("P", "w.setMaximize(false, false);");
         s = await kwin.state();
@@ -81,9 +84,9 @@ test("pointer interaction with a pair", async t => {
         // No longer a pair: Q's edge moves alone.
         await kwin.activate("Q");
         const before = (await kwin.state()).P.geo;
-        await kwin.pointer("move", 558, 700, "sleep", 0.2, "down", "glide", 658, 700, "up");
+        await kwin.pointer("move", 800, 600, "sleep", 0.2, "down", "glide", 900, 600, "up");
         s = await kwin.state();
-        assert.equal(s.Q.geo[0], 660);
+        assert.equal(s.Q.geo[0], 902);
         assert.deepEqual(s.P.geo, before);
     });
 

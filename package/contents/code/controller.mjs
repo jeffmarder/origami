@@ -25,6 +25,8 @@ export class Controller {
         this.interaction = new Map(); // id -> "move" | "resize", while the user drags
         this.requested = new Map(); // id -> geometry the user's drag last asked for
         this.unmaximizing = new Set(); // ids the script un-maximized; KWin applies it later
+        this.floating = new Map(); // id -> geometry a maximized window had before, if seen
+        this.watched = new Map(); // id -> [[signal, handler]], for every ordinary window
         this.history = []; // eligible windows, most recently active first
         this.globalLinks = [];
     }
@@ -32,6 +34,9 @@ export class Controller {
     start() {
         const ws = this.workspace;
         this.history = [...ws.stackingOrder].reverse().filter(w => this.eligible(w));
+        for (const w of ws.stackingOrder) {
+            this.watch(w);
+        }
         if (ws.activeWindow) {
             this.noteActivated(ws.activeWindow);
         }
@@ -49,6 +54,11 @@ export class Controller {
             this.unlink(pair);
         }
         this.disconnect(this.globalLinks);
+        for (const links of this.watched.values()) {
+            this.disconnect(links);
+        }
+        this.watched.clear();
+        this.floating.clear();
         this.windows.clear();
         this.before.clear();
         this.interaction.clear();
@@ -83,9 +93,12 @@ export class Controller {
         // Whichever is further left stays left; on a tie the earlier window goes left.
         const [first, second] = centre(active) < centre(other) ? [active, other] : [other, active];
         for (const w of [first, second]) {
+            // `geometry` is the window's floating geometry: what it has now, or for a
+            // maximized window what it had before, if the script saw it being maximized.
+            const maximized = w.maximizeMode === MAXIMIZE_FULL;
             this.before.set(id(w), {
-                maximized: w.maximizeMode === MAXIMIZE_FULL,
-                geometry: rect(w.frameGeometry),
+                maximized,
+                geometry: maximized ? this.floating.get(id(w)) ?? null : rect(w.frameGeometry),
             });
             if (w.maximizeMode !== 0) {
                 // Applied later: until then the window still reads as maximized, which
@@ -202,18 +215,26 @@ export class Controller {
     }
 
     // The pair lost a member; the one left behind takes the whole working area.
-    // `before` is its state from before the pair: un-maximizing it later returns it
-    // there, not to its half. KWin restores to the geometry last set before maximizing,
-    // also when both happen in one turn (probes/12). A window that was maximized before
-    // the pair has no known floating geometry and keeps its half as restore geometry.
+    // `before` is its state from before the pair: un-maximizing it later returns it to
+    // that floating geometry, not to its half. KWin restores to the geometry last set
+    // before maximizing, also when both happen in one turn (probes/12). If the floating
+    // geometry is not known (the window was already maximized when the script started),
+    // the half stays as restore geometry.
     expand(w, before) {
         if (w.deleted || w.maximizeMode !== 0 || w.fullScreen) {
             return;
         }
-        if (before && !before.maximized) {
-            w.frameGeometry = before.geometry;
+        const floating = before ? before.geometry : null;
+        if (floating) {
+            w.frameGeometry = floating;
         }
         w.setMaximize(true, true);
+        // The maximize above was seen with the half still in place; put the record right.
+        if (floating) {
+            this.floating.set(id(w), floating);
+        } else {
+            this.floating.delete(id(w));
+        }
     }
 
     forget(w) {
@@ -268,7 +289,27 @@ export class Controller {
             && !classMatches(this.config.floatClasses, w.resourceClass);
     }
 
+    // Every ordinary window is watched for being maximized, so that the geometry it
+    // floated at is known later. A script cannot read KWin's own restore geometry.
+    watch(w) {
+        if (!w.normalWindow || w.transient || w.pid === -1 || this.watched.has(id(w))) {
+            return;
+        }
+        const links = [];
+        this.connect(links, w.maximizedAboutToChange, mode => this.onAboutToMaximize(w, mode));
+        this.watched.set(id(w), links);
+    }
+
+    // Fires before the window changes. Members of a pair are skipped: their geometry is
+    // their half, not where they float.
+    onAboutToMaximize(w, mode) {
+        if (mode !== 0 && w.maximizeMode === 0 && !w.fullScreen && !this.model.pairOf(id(w))) {
+            this.floating.set(id(w), rect(w.frameGeometry));
+        }
+    }
+
     onAdded(w) {
+        this.watch(w);
         if (this.wantsFocus(w)) {
             this.log(`focus: maximizing ${w.caption} (${w.resourceClass})`);
             w.setMaximize(true, true);
@@ -289,6 +330,9 @@ export class Controller {
 
     onRemoved(w) {
         this.history = this.history.filter(x => x !== w);
+        this.disconnect(this.watched.get(id(w)) ?? []);
+        this.watched.delete(id(w));
+        this.floating.delete(id(w));
         const removed = this.model.removeWindow(id(w));
         if (!removed) {
             return;
@@ -314,11 +358,13 @@ export class Controller {
     // is still behind when the drag ends. So the requested geometry is what counts.
     onMoveResizeStepped(w, geometry) {
         const pair = this.model.pairOf(id(w));
-        if (!pair || pair.suspended || this.interaction.get(id(w)) !== "resize") {
+        if (!pair || pair.suspended) {
             return;
         }
         this.requested.set(id(w), rect(geometry ?? w.frameGeometry));
-        this.followResize(pair, w, { settle: false });
+        if (this.interaction.get(id(w)) === "resize") {
+            this.followResize(pair, w, { settle: false });
+        }
     }
 
     onMoveResizeFinished(w) {
@@ -337,12 +383,17 @@ export class Controller {
             this.followResize(pair, w, { settle: true });
             this.requested.delete(id(w));
         } else if (mode === "move") {
-            // The user dragged a member out: it stays where they put it, and the
-            // member left behind takes the whole working area.
+            // The user dragged a member out: it stays where they put it, at the size
+            // it floated at before the pair, and the member left behind takes the whole
+            // working area.
             const partner = this.windows.get(this.model.partnerOf(id(w)));
             const before = this.before.get(id(partner));
+            const mine = this.before.get(id(w));
             this.dissolve(pair, { restore: false });
             this.log(`${w.caption} was moved out of its pair`);
+            if (mine && mine.geometry) {
+                this.setGeometry(w, shapeAtDrop(requested ?? rect(w.frameGeometry), mine.geometry, this.workspace.cursorPos));
+            }
             this.expand(partner, before);
         }
     }
@@ -511,6 +562,17 @@ function id(w) {
 
 function centre(w) {
     return w.frameGeometry.x + w.frameGeometry.width / 2;
+}
+
+// A window dropped at `drop` gets the size of `floating`. Its top stays where it is, and
+// it is placed sideways so that the pointer holds it at the same relative spot, the way
+// KWin does when a maximized window is dragged off the top of the screen.
+function shapeAtDrop(drop, floating, cursor) {
+    let x = drop.x;
+    if (cursor && cursor.x >= drop.x && cursor.x <= drop.x + drop.width && drop.width > 0) {
+        x = Math.round(cursor.x - (cursor.x - drop.x) * floating.width / drop.width);
+    }
+    return { x, y: drop.y, width: floating.width, height: floating.height };
 }
 
 function sharesDesktop(p, q) {
