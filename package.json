@@ -1,0 +1,9 @@
+{
+    "name": "origami",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "test": "node --test test/unit/",
+        "test:integration": "tools/sandbox -- node --test test/integration/"
+    }
+}

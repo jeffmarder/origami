@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Load a KWin script into the sandbox, let it run, print what it printed, unload it.
+#
+#   tools/probe script.js [seconds]      (run inside tools/sandbox)
+#
+# Prints the script's print()/console.log() lines without the "js: " prefix,
+# and any other line KWin logged meanwhile prefixed with "kwin: ".
+set -eu
+script=$(realpath "$1")
+wait=${2:-0.5}
+name=probe-$$
+before=$(wc -l <"$SANDBOX_KWIN_LOG")
+id=$(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$script" "$name")
+qdbus6 org.kde.KWin "/Scripting/Script$id" org.kde.kwin.Script.run >/dev/null
+sleep "$wait"
+qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript "$name" >/dev/null
+tail -n +"$((before + 1))" "$SANDBOX_KWIN_LOG" | sed -e 's/^js: //;t' -e 's/^/kwin: /'

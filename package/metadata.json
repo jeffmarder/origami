@@ -1,0 +1,12 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Id": "origami",
+        "Name": "Origami",
+        "Description": "Pair windows side by side and keep them together (technical spike)",
+        "Version": "0.0.1",
+        "License": "GPL-2.0-or-later"
+    },
+    "X-Plasma-API": "declarativescript",
+    "X-Plasma-MainScript": "ui/main.qml"
+}

@@ -1,0 +1,96 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Run a command against a throwaway KWin Wayland instance.
+#
+#   tools/sandbox [--visible] [--size WxH] [--outputs N] [--keep] [--setup CMD] -- command [args...]
+#
+# The instance has its own D-Bus session, runtime directory and config, data and
+# cache directories, so it does not read or change the settings of the desktop
+# session it is started from, and does not take over its org.kde.KWin name.
+# By default it renders to a virtual framebuffer (nothing appears on screen).
+# With --visible it opens as a window in the current Wayland session.
+# --setup runs a shell command inside the sandbox before KWin starts, for example to
+# install a script package or write kwinrc.
+#
+# Inside the command:
+#   WAYLAND_DISPLAY   points at the sandbox compositor
+#   SANDBOX_DIR       the throwaway directory
+#   SANDBOX_KWIN_LOG  KWin's output, including print() from scripts ("js: ...")
+set -eu
+
+visible=0 size=1920x1080 outputs=1 keep=0 setup=
+while [ $# -gt 0 ]; do
+    case $1 in
+        --visible) visible=1 ;;
+        --size) size=$2; shift ;;
+        --outputs) outputs=$2; shift ;;
+        --keep) keep=1 ;;
+        --setup) setup=$2; shift ;;
+        --) shift; break ;;
+        *) echo "sandbox: unknown option $1" >&2; exit 2 ;;
+    esac
+    shift
+done
+[ $# -gt 0 ] || { echo "sandbox: no command given" >&2; exit 2; }
+
+if [ "${1:-}" != --inner ]; then
+    dir=$(mktemp -d "${TMPDIR:-/tmp}/kwin-sandbox.XXXXXX")
+    mkdir -m 700 "$dir/run"
+    mkdir "$dir/config" "$dir/data" "$dir/cache"
+    host_display=${WAYLAND_DISPLAY:-}
+    host_runtime=${XDG_RUNTIME_DIR:-}
+    status=0
+    env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS \
+        XDG_RUNTIME_DIR="$dir/run" XDG_CONFIG_HOME="$dir/config" \
+        XDG_DATA_HOME="$dir/data" XDG_CACHE_HOME="$dir/cache" \
+        SANDBOX_DIR="$dir" SANDBOX_KWIN_LOG="$dir/kwin.log" \
+        SANDBOX_VISIBLE=$visible SANDBOX_SIZE=$size SANDBOX_OUTPUTS=$outputs \
+        SANDBOX_SETUP="$setup" \
+        SANDBOX_HOST_DISPLAY="$host_runtime/$host_display" \
+        QT_LOGGING_RULES='kwin_scripting.debug=true;js.debug=true' \
+        dbus-run-session -- "$0" -- --inner "$@" 3>&2 2>"$dir/session.log" || status=$?
+    if [ $keep = 1 ]; then
+        echo "sandbox: kept $dir" >&2
+    else
+        # Clients can start the document portal, which mounts a filesystem under
+        # run/ and takes a moment to unmount after the session bus goes away.
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            rm -rf "$dir" 2>/dev/null && break
+            sleep 0.2
+        done
+        [ ! -e "$dir" ] || echo "sandbox: could not remove $dir" >&2
+    fi
+    exit $status
+fi
+
+# Inner half: runs inside the private D-Bus session.
+shift
+exec 2>&3 3>&-
+set -- "$@"
+w=${SANDBOX_SIZE%x*} h=${SANDBOX_SIZE#*x}
+if [ "$SANDBOX_VISIBLE" = 1 ]; then
+    mode="--wayland-display $SANDBOX_HOST_DISPLAY"
+else
+    mode=--virtual
+fi
+if [ -n "$SANDBOX_SETUP" ]; then
+    sh -c "$SANDBOX_SETUP"
+fi
+# shellcheck disable=SC2086
+kwin_wayland $mode --width "$w" --height "$h" --output-count "$SANDBOX_OUTPUTS" \
+    --socket wayland-sandbox --no-lockscreen >"$SANDBOX_KWIN_LOG" 2>&1 &
+kwin=$!
+trap 'kill $kwin 2>/dev/null; wait $kwin 2>/dev/null || true' EXIT
+up=0
+for _ in $(seq 100); do
+    if qdbus6 org.kde.KWin /Scripting >/dev/null 2>&1; then up=1; break; fi
+    kill -0 $kwin 2>/dev/null || break
+    sleep 0.1
+done
+if [ $up = 0 ]; then
+    echo "sandbox: KWin did not start; its output follows" >&2
+    cat "$SANDBOX_KWIN_LOG" >&2
+    exit 1
+fi
+export WAYLAND_DISPLAY=wayland-sandbox QT_QPA_PLATFORM=wayland
+"$@"

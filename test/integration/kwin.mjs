@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Helpers for driving the sandbox compositor from Node. Run under tools/sandbox.
+
+import { execFileSync, spawn } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+const root = fileURLToPath(new URL("../..", import.meta.url));
+const dir = process.env.SANDBOX_DIR;
+const logFile = process.env.SANDBOX_KWIN_LOG;
+if (!dir || !logFile) {
+    throw new Error("run these tests with: tools/sandbox -- node --test test/integration/");
+}
+
+export const settle = () => sleep(350);
+
+function qdbus(...args) {
+    return execFileSync("qdbus6", ["org.kde.KWin", ...args], { encoding: "utf8" }).trim();
+}
+
+let counter = 0;
+
+// Run a plain KWin script and return what it printed.
+export async function evalInKWin(code, wait = 150) {
+    const name = `eval-${process.pid}-${counter++}`;
+    const file = join(dir, `${name}.js`);
+    writeFileSync(file, code);
+    const before = readFileSync(logFile, "utf8").split("\n").length;
+    const id = qdbus("/Scripting", "org.kde.kwin.Scripting.loadScript", file, name);
+    qdbus(`/Scripting/Script${id}`, "org.kde.kwin.Script.run");
+    await sleep(wait);
+    qdbus("/Scripting", "org.kde.kwin.Scripting.unloadScript", name);
+    const lines = readFileSync(logFile, "utf8").split("\n").slice(before - 1);
+    const errors = lines.filter(l => l.startsWith("kwin_scripting:"));
+    if (errors.length) {
+        throw new Error(errors.join("\n"));
+    }
+    return lines.filter(l => l.startsWith("js: ")).map(l => l.slice(4));
+}
+
+// Geometry and state of the test windows by caption, and their stacking order.
+export async function state() {
+    const [line] = await evalInKWin(`
+        const ws = workspace.stackingOrder.filter(w => w.normalWindow && w.pid !== -1);
+        const out = { order: ws.map(w => w.caption).join(" < "), active: workspace.activeWindow ? workspace.activeWindow.caption : null };
+        for (const w of ws) out[w.caption] = { geo: [w.x, w.y, w.width, w.height], max: w.maximizeMode, min: w.minimized, tiled: !!w.tile, desks: w.desktops.map(d => d.name).join(",") };
+        print(JSON.stringify(out));`);
+    return JSON.parse(line);
+}
+
+export async function onWindow(caption, body) {
+    await evalInKWin(`const w = workspace.windowList().find(w => w.caption === ${JSON.stringify(caption)}); ${body}`);
+    await settle();
+}
+
+export const activate = caption => onWindow(caption, "workspace.activeWindow = w;");
+
+export async function shortcut(name) {
+    execFileSync("qdbus6", ["org.kde.kglobalaccel", "/component/kwin",
+        "org.kde.kglobalaccel.Component.invokeShortcut", name]);
+    await settle();
+}
+
+const clients = new Map();
+
+export async function open(caption, ...min) {
+    const child = spawn("qml6", [join(root, "tools/testwindow.qml"), "--", caption, ...min.map(String)], { stdio: "ignore" });
+    clients.set(caption, child);
+    for (let i = 0; i < 50; i++) {
+        await sleep(100);
+        if ((await state())[caption]) {
+            await settle();
+            return;
+        }
+    }
+    throw new Error(`window ${caption} did not appear`);
+}
+
+export async function close(caption) {
+    clients.get(caption).kill();
+    clients.delete(caption);
+    await settle();
+}
+
+export function closeAll() {
+    for (const child of clients.values()) {
+        child.kill();
+    }
+    clients.clear();
+}
+
+export async function loadOrigami() {
+    const id = qdbus("/Scripting", "org.kde.kwin.Scripting.loadDeclarativeScript",
+        join(root, "package/contents/ui/main.qml"), "origami");
+    qdbus(`/Scripting/Script${id}`, "org.kde.kwin.Script.run");
+    await settle();
+    const log = readFileSync(logFile, "utf8");
+    if (!log.includes("origami: started")) {
+        throw new Error("the script did not start:\n" + log.split("\n").filter(l => /kwin_scripting|\.qml|\.mjs/.test(l)).join("\n"));
+    }
+}
+
+export function unloadOrigami() {
+    qdbus("/Scripting", "org.kde.kwin.Scripting.unloadScript", "origami");
+    return settle();
+}
+
+export function origamiLog() {
+    return readFileSync(logFile, "utf8").split("\n").filter(l => l.includes("origami:") || l.includes("main.qml") || l.includes(".mjs"));
+}

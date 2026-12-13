@@ -1,0 +1,377 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Controller } from "../../package/contents/code/controller.mjs";
+import { FakeWorkspace } from "./fakes.mjs";
+
+const LEFT = { x: 0, y: 0, width: 960, height: 1080 };
+const RIGHT = { x: 960, y: 0, width: 960, height: 1080 };
+const FULL = { x: 0, y: 0, width: 1920, height: 1080 };
+
+function setup() {
+    const ws = new FakeWorkspace();
+    const logs = [];
+    const c = new Controller({ workspace: ws, maximizeArea: 2, log: (...a) => logs.push(a.join(" ")) });
+    c.start();
+    return { ws, c, logs };
+}
+
+// A at x=100 and B at x=600, B active, then paired: A left, B right.
+function paired() {
+    const s = setup();
+    s.a = s.ws.open("A", { x: 100, y: 100, width: 640, height: 480 });
+    s.b = s.ws.open("B", { x: 600, y: 200, width: 640, height: 480 });
+    assert.equal(s.c.pairActive(), true);
+    return s;
+}
+
+test("pairing puts the active and the previous window side by side", () => {
+    const { a, b, c } = paired();
+    assert.deepEqual(a.frameGeometry, LEFT);
+    assert.deepEqual(b.frameGeometry, RIGHT);
+    assert.equal(c.model.pairs.length, 1);
+});
+
+test("the window further left becomes the left member, whichever is active", () => {
+    const { ws, c } = setup();
+    const a = ws.open("A", { x: 900, y: 0, width: 640, height: 480 });
+    const b = ws.open("B", { x: 0, y: 0, width: 640, height: 480 });
+    c.pairActive();
+    assert.deepEqual(b.frameGeometry, LEFT);
+    assert.deepEqual(a.frameGeometry, RIGHT);
+});
+
+test("pairing needs two eligible windows", () => {
+    const { ws, c } = setup();
+    assert.equal(c.pairActive(), false);
+    const a = ws.open("A");
+    assert.equal(c.pairActive(), false);
+    ws.open("dialog", undefined, { transient: true });
+    assert.equal(c.pairActive(), false);
+    ws.activate(a);
+    assert.equal(c.pairActive(), false);
+    assert.equal(c.model.pairs.length, 0);
+});
+
+test("windows made by the compositor, minimized or on another desktop are not picked", () => {
+    const { ws, c } = setup();
+    ws.open("internal", undefined, { pid: -1 });
+    ws.open("minimized", undefined, { minimized: true });
+    ws.open("elsewhere", undefined, { desktops: [{ name: "Desktop 2" }] });
+    ws.open("A");
+    assert.equal(c.pairActive(), false);
+});
+
+test("a paired window is not paired again; the next free window is used", () => {
+    const { ws, c, a, b } = paired();
+    assert.equal(c.pairActive(), false);
+    const d = ws.open("D", { x: 50, y: 0, width: 300, height: 300 });
+    const e = ws.open("E", { x: 500, y: 0, width: 300, height: 300 });
+    assert.equal(c.pairActive(), true);
+    assert.equal(c.model.pairs.length, 2);
+    assert.equal(c.model.partnerOf(String(e.internalId)), String(d.internalId));
+    assert.deepEqual(a.frameGeometry, LEFT);
+    assert.deepEqual(b.frameGeometry, RIGHT);
+});
+
+test("windows that were maximized are paired and maximized again when separated", () => {
+    const { ws, c } = setup();
+    const a = ws.open("A");
+    a.setMaximize(true, true);
+    const b = ws.open("B", { x: 700, y: 100, width: 640, height: 480 });
+    c.pairActive();
+    assert.equal(a.maximizeMode, 0);
+    assert.deepEqual(a.frameGeometry, LEFT);
+    assert.deepEqual(b.frameGeometry, RIGHT);
+    assert.equal(c.model.pairs[0].suspended, false);
+    c.unpairActive();
+    assert.equal(a.maximizeMode, 3);
+    assert.deepEqual(b.frameGeometry, { x: 700, y: 100, width: 640, height: 480 });
+});
+
+test("a minimum size shifts the split; members that cannot fit are left alone", () => {
+    const { ws, c } = setup();
+    const a = ws.open("A");
+    const b = ws.open("B", { x: 700, y: 100, width: 1200, height: 480 }, { minSize: { width: 1200, height: 300 } });
+    c.pairActive();
+    assert.equal(a.frameGeometry.width, 720);
+    assert.deepEqual(b.frameGeometry, { x: 720, y: 0, width: 1200, height: 1080 });
+
+    const d = ws.open("D", { x: 0, y: 0, width: 1000, height: 400 }, { minSize: { width: 1000, height: 0 } });
+    const e = ws.open("E", { x: 500, y: 0, width: 1000, height: 400 }, { minSize: { width: 1000, height: 0 } });
+    c.pairActive();
+    assert.equal(c.model.pairs.length, 1);
+    assert.deepEqual(d.frameGeometry, { x: 0, y: 0, width: 1000, height: 400 });
+    assert.deepEqual(e.frameGeometry, { x: 500, y: 0, width: 1000, height: 400 });
+    assert.equal(d.linked + e.linked, 0);
+});
+
+test("activating one member raises its partner to just below it", () => {
+    const { ws, a, b } = paired();
+    const top = ws.open("C");
+    assert.equal(ws.order, "A < B < C");
+    ws.activate(a);
+    assert.equal(ws.order, "C < B < A");
+    ws.activate(top);
+    ws.activate(b);
+    assert.equal(ws.order, "C < A < B");
+});
+
+test("nothing is raised when the pair is already on top", () => {
+    const { ws, a, b } = paired();
+    ws.activate(a);
+    const raises = ws.raises;
+    ws.activate(b);
+    ws.activate(a);
+    assert.equal(ws.raises, raises);
+});
+
+test("a minimized partner, or one on another desktop, is not raised", () => {
+    const { ws, a, b } = paired();
+    const top = ws.open("C");
+    b.minimized = true;
+    ws.activate(a);
+    assert.equal(ws.order, "B < C < A");
+    b.minimized = false;
+    b.desktops = [{ name: "Desktop 2" }];
+    ws.activate(top);
+    ws.activate(a);
+    assert.equal(ws.order, "B < C < A");
+});
+
+test("an unrelated window opened on top does not change the pair", () => {
+    const { ws, a, b } = paired();
+    const sets = a.sets + b.sets;
+    const top = ws.open("C", FULL);
+    ws.activate(a);
+    ws.activate(top);
+    assert.deepEqual(a.frameGeometry, LEFT);
+    assert.deepEqual(b.frameGeometry, RIGHT);
+    assert.equal(a.sets + b.sets, sets);
+    assert.deepEqual(top.frameGeometry, FULL);
+});
+
+test("resizing the left member's edge moves the right member with it", () => {
+    const { c, a, b } = paired();
+    const seen = [];
+    b.frameGeometryChanged.connect(() => seen.push(b.frameGeometry.x));
+    a.userResize({ x: 0, y: 0, width: 1200, height: 1080 }, [
+        { x: 0, y: 0, width: 1100, height: 1080 },
+        { x: 0, y: 0, width: 1200, height: 1080 },
+    ]);
+    assert.deepEqual(seen, [1100, 1200]);
+    assert.deepEqual(b.frameGeometry, { x: 1200, y: 0, width: 720, height: 1080 });
+    assert.equal(c.model.pairs[0].ratio, 0.625);
+});
+
+test("resizing the right member's edge moves the left member with it", () => {
+    const { a, b } = paired();
+    b.userResize({ x: 480, y: 0, width: 1440, height: 1080 });
+    assert.deepEqual(a.frameGeometry, { x: 0, y: 0, width: 480, height: 1080 });
+});
+
+test("the dragged window is not touched mid-drag and is squared up at the end", () => {
+    const { a, b } = paired();
+    const sets = a.sets;
+    // The user drags the bottom-right corner: narrower and shorter.
+    a.resize = true;
+    a.interactiveMoveResizeStarted.emit();
+    a.geometry = { x: 0, y: 0, width: 800, height: 700 };
+    a.interactiveMoveResizeStepped.emit();
+    assert.equal(a.sets, sets);
+    assert.equal(b.frameGeometry.x, 800);
+    a.resize = false;
+    a.interactiveMoveResizeFinished.emit();
+    assert.deepEqual(a.frameGeometry, { x: 0, y: 0, width: 800, height: 1080 });
+    assert.deepEqual(b.frameGeometry, { x: 800, y: 0, width: 1120, height: 1080 });
+});
+
+test("a resize cannot squeeze the partner below its minimum size", () => {
+    const { ws, c } = setup();
+    const a = ws.open("A", { x: 0, y: 0, width: 600, height: 400 });
+    const b = ws.open("B", { x: 700, y: 0, width: 600, height: 400 }, { minSize: { width: 500, height: 0 } });
+    c.pairActive();
+    a.userResize({ x: 0, y: 0, width: 1700, height: 1080 });
+    assert.deepEqual(a.frameGeometry, { x: 0, y: 0, width: 1420, height: 1080 });
+    assert.deepEqual(b.frameGeometry, { x: 1420, y: 0, width: 500, height: 1080 });
+});
+
+test("maximizing a member suspends the pair and restoring brings it back", () => {
+    const { ws, c, a, b } = paired();
+    const pair = c.model.pairs[0];
+    a.setMaximize(true, true);
+    assert.equal(pair.suspended, true);
+    assert.deepEqual(a.frameGeometry, FULL);
+    assert.deepEqual(b.frameGeometry, RIGHT);
+    const raises = ws.raises;
+    ws.activate(a);
+    assert.equal(ws.raises, raises, "a suspended pair is not raised together");
+    a.setMaximize(false, false);
+    assert.equal(pair.suspended, false);
+    assert.deepEqual(a.frameGeometry, LEFT);
+    assert.deepEqual(b.frameGeometry, RIGHT);
+});
+
+test("fullscreen suspends the pair as well", () => {
+    const { c, a } = paired();
+    a.fullScreen = true;
+    a.fullScreenChanged.emit();
+    assert.equal(c.model.pairs[0].suspended, true);
+    a.fullScreen = false;
+    a.fullScreenChanged.emit();
+    assert.equal(c.model.pairs[0].suspended, false);
+});
+
+test("closing a member expands the other and removes the pair", () => {
+    for (const closeLeft of [true, false]) {
+        const { ws, c, a, b } = paired();
+        const [gone, kept] = closeLeft ? [a, b] : [b, a];
+        ws.close(gone);
+        assert.equal(c.model.pairs.length, 0);
+        assert.equal(kept.maximizeMode, 3);
+        assert.deepEqual(kept.frameGeometry, FULL);
+        assert.equal(kept.linked, 0);
+        assert.equal(c.windows.size + c.before.size + c.links.size, 0);
+    }
+});
+
+test("the expanded survivor un-maximizes to where it was before the pair", () => {
+    const { ws, a, b } = paired();
+    ws.close(a);
+    b.setMaximize(false, false);
+    assert.deepEqual(b.frameGeometry, { x: 600, y: 200, width: 640, height: 480 });
+});
+
+test("a survivor that was maximized before the pair is simply maximized again", () => {
+    const { ws, c } = setup();
+    const a = ws.open("A");
+    a.setMaximize(true, true);
+    const b = ws.open("B", { x: 700, y: 100, width: 640, height: 480 });
+    c.pairActive();
+    const sets = a.sets;
+    ws.close(b);
+    assert.equal(a.maximizeMode, 3);
+    assert.equal(a.sets, sets);
+});
+
+test("a member sent to another desktop takes its partner along and stays paired", () => {
+    const { ws, c, a, b } = paired();
+    const second = { name: "Desktop 2" };
+    a.desktops = [second];
+    assert.deepEqual(b.desktops, [second]);
+    assert.equal(c.model.pairs.length, 1);
+    // The other way round, and back.
+    b.desktops = [ws.currentDesktop];
+    assert.deepEqual(a.desktops, [ws.currentDesktop]);
+    // Still a working pair: raised together.
+    const top = ws.open("C");
+    ws.activate(a);
+    assert.equal(ws.order, "C < B < A");
+    assert.deepEqual(a.frameGeometry, LEFT);
+    assert.deepEqual(b.frameGeometry, RIGHT);
+    assert.ok(top);
+});
+
+test("a member put on all desktops takes its partner along", () => {
+    const { a, b } = paired();
+    a.onAllDesktops = true;
+    a.desktops = [];
+    assert.equal(b.onAllDesktops, true);
+    a.onAllDesktops = false;
+    const second = { name: "Desktop 2" };
+    a.desktops = [second];
+    assert.equal(b.onAllDesktops, false);
+    assert.deepEqual(b.desktops, [second]);
+});
+
+test("after separating, windows change desktop on their own again", () => {
+    const { c, a, b } = paired();
+    c.unpairActive();
+    a.desktops = [{ name: "Desktop 2" }];
+    assert.equal(b.desktops[0].name, "Desktop 1");
+});
+
+test("closing an unpaired window changes nothing", () => {
+    const { ws, c, a, b } = paired();
+    const other = ws.open("C");
+    ws.close(other);
+    assert.equal(c.model.pairs.length, 1);
+    assert.deepEqual(a.frameGeometry, LEFT);
+    assert.deepEqual(b.frameGeometry, RIGHT);
+});
+
+test("dragging a member away dissolves the pair and expands the other", () => {
+    const { c, a, b } = paired();
+    b.userMove(300, 200);
+    assert.equal(c.model.pairs.length, 0);
+    assert.deepEqual(b.frameGeometry, { x: 300, y: 200, width: 960, height: 1080 });
+    assert.equal(a.maximizeMode, 3);
+    assert.equal(a.linked + b.linked, 0);
+    a.setMaximize(false, false);
+    assert.deepEqual(a.frameGeometry, { x: 100, y: 100, width: 640, height: 480 });
+});
+
+test("a member taken by native tiling releases the pair without moving anything", () => {
+    const { c, a, b } = paired();
+    const sets = a.sets + b.sets;
+    a.tile = {};
+    a.tileChanged.emit();
+    assert.equal(c.model.pairs.length, 0);
+    assert.equal(a.sets + b.sets, sets);
+    assert.equal(b.maximizeMode, 0);
+});
+
+test("separating a pair puts both windows back where they were", () => {
+    const { c, a, b } = paired();
+    assert.equal(c.unpairActive(), true);
+    assert.deepEqual(a.frameGeometry, { x: 100, y: 100, width: 640, height: 480 });
+    assert.deepEqual(b.frameGeometry, { x: 600, y: 200, width: 640, height: 480 });
+    assert.equal(c.model.pairs.length, 0);
+    assert.equal(a.linked + b.linked, 0);
+    assert.equal(c.unpairActive(), false);
+});
+
+test("separating leaves a member the user has maximized as it is", () => {
+    const { c, a, b } = paired();
+    b.setMaximize(true, true);
+    c.unpairActive();
+    assert.equal(b.maximizeMode, 3);
+    assert.deepEqual(a.frameGeometry, { x: 100, y: 100, width: 640, height: 480 });
+});
+
+test("dissolve all separates every pair and closes no window", () => {
+    const { ws, c, a, b } = paired();
+    const d = ws.open("D", { x: 10, y: 10, width: 300, height: 300 });
+    const e = ws.open("E", { x: 400, y: 10, width: 300, height: 300 });
+    c.pairActive();
+    c.dissolveAll();
+    assert.equal(c.model.pairs.length, 0);
+    assert.deepEqual(a.frameGeometry, { x: 100, y: 100, width: 640, height: 480 });
+    assert.deepEqual(e.frameGeometry, { x: 400, y: 10, width: 300, height: 300 });
+    assert.equal(ws.stackingOrder.length, 4);
+    assert.equal([a, b, d, e].reduce((n, w) => n + w.linked, 0), 0);
+});
+
+test("stopping disconnects everything and leaves windows where they are", () => {
+    const { ws, c, a, b } = paired();
+    c.stop();
+    assert.deepEqual(a.frameGeometry, LEFT);
+    assert.deepEqual(b.frameGeometry, RIGHT);
+    assert.equal(a.linked + b.linked, 0);
+    assert.equal(ws.windowActivated.count + ws.windowRemoved.count, 0);
+    const raises = ws.raises;
+    ws.open("C");
+    ws.activate(a);
+    assert.equal(ws.raises, raises);
+});
+
+test("windows already open when the script starts can be paired", () => {
+    const ws = new FakeWorkspace();
+    const a = ws.open("A", { x: 0, y: 0, width: 300, height: 300 });
+    const b = ws.open("B", { x: 500, y: 0, width: 300, height: 300 });
+    const c = new Controller({ workspace: ws, maximizeArea: 2 });
+    c.start();
+    assert.equal(c.pairActive(), true);
+    assert.deepEqual(a.frameGeometry, LEFT);
+    assert.deepEqual(b.frameGeometry, RIGHT);
+});

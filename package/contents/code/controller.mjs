@@ -1,0 +1,391 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Controller: translates KWin events into model updates and model state into window
+// geometry and stacking. It reaches KWin only through the `workspace` object it is
+// given, so it can be driven by fakes in unit tests.
+
+import { Model } from "./model.mjs";
+import { resolvePair, ratioFromMember, rect, sameRect } from "./layout.mjs";
+
+const MAXIMIZE_FULL = 3; // KWin::MaximizeFull
+
+export class Controller {
+    constructor({ workspace, maximizeArea, log = () => {} }) {
+        this.workspace = workspace;
+        this.maximizeArea = maximizeArea;
+        this.log = log;
+        this.model = new Model();
+        this.windows = new Map(); // id -> window, for paired windows
+        this.links = new Map(); // id -> [[signal, handler]], for paired windows
+        this.before = new Map(); // id -> state before pairing
+        this.interaction = new Map(); // id -> "move" | "resize", while the user drags
+        this.history = []; // eligible windows, most recently active first
+        this.globalLinks = [];
+    }
+
+    start() {
+        const ws = this.workspace;
+        this.history = [...ws.stackingOrder].reverse().filter(w => this.eligible(w));
+        if (ws.activeWindow) {
+            this.noteActivated(ws.activeWindow);
+        }
+        this.connect(this.globalLinks, ws.windowActivated, w => this.onActivated(w));
+        this.connect(this.globalLinks, ws.windowRemoved, w => this.onRemoved(w));
+        this.log("started");
+    }
+
+    // Forget everything and stop listening. Windows stay where they are: they are
+    // ordinary floating windows at that point, under KWin's control alone.
+    stop() {
+        for (const pair of this.model.dissolveAll()) {
+            this.unlink(pair);
+        }
+        this.disconnect(this.globalLinks);
+        this.windows.clear();
+        this.before.clear();
+        this.interaction.clear();
+        this.history = [];
+        this.log("stopped");
+    }
+
+    // --- actions -----------------------------------------------------------------
+
+    // Pair the active window with the eligible window that was active before it.
+    pairActive() {
+        const ws = this.workspace;
+        const active = ws.activeWindow;
+        if (!active || !this.eligible(active) || this.model.pairOf(id(active))) {
+            this.log("pair: the active window cannot be paired");
+            return false;
+        }
+        const other = this.history.find(w => w !== active && this.eligible(w)
+            && !this.model.pairOf(id(w)) && !w.minimized
+            && w.output === active.output && sharesDesktop(w, active));
+        if (!other) {
+            this.log("pair: no second window to pair with");
+            return false;
+        }
+        // Whichever is further left stays left; on a tie the earlier window goes left.
+        const [first, second] = centre(active) < centre(other) ? [active, other] : [other, active];
+        for (const w of [first, second]) {
+            this.before.set(id(w), {
+                maximized: w.maximizeMode === MAXIMIZE_FULL,
+                geometry: rect(w.frameGeometry),
+            });
+            if (w.maximizeMode !== 0) {
+                w.setMaximize(false, false);
+            }
+            this.windows.set(id(w), w);
+        }
+        const pair = this.model.createPair(id(first), id(second));
+        this.link(pair);
+        this.log(`pair ${pair.id}: ${first.caption} | ${second.caption}`);
+        if (this.apply(pair)) {
+            this.raiseTogether(active);
+        }
+        return true;
+    }
+
+    // Dissolve the active window's pair and put both members back as they were.
+    unpairActive() {
+        const active = this.workspace.activeWindow;
+        const pair = active && this.model.pairOf(id(active));
+        if (!pair) {
+            this.log("unpair: the active window is not paired");
+            return false;
+        }
+        this.dissolve(pair, { restore: true });
+        return true;
+    }
+
+    // Emergency action: dissolve every pair and put the windows back as they were.
+    dissolveAll() {
+        for (const pair of this.model.pairs) {
+            this.dissolve(pair, { restore: true });
+        }
+        return true;
+    }
+
+    // --- model to KWin -----------------------------------------------------------
+
+    members(pair) {
+        return [this.windows.get(pair.a), this.windows.get(pair.b)];
+    }
+
+    // Give both members their geometry. Returns false if the pair had to be released.
+    apply(pair) {
+        if (pair.suspended) {
+            return true;
+        }
+        const [a, b] = this.members(pair);
+        const area = this.workspace.clientArea(this.maximizeArea, a);
+        const resolved = resolvePair(area, pair.orientation, pair.ratio, a.minSize, b.minSize);
+        if (!resolved) {
+            this.log(`pair ${pair.id}: the members do not fit, releasing`);
+            this.dissolve(pair, { restore: true });
+            return false;
+        }
+        pair.ratio = resolved.ratio;
+        this.setGeometry(a, resolved.a);
+        this.setGeometry(b, resolved.b);
+        return true;
+    }
+
+    setGeometry(w, target) {
+        if (!sameRect(rect(w.frameGeometry), target)) {
+            w.frameGeometry = target;
+        }
+    }
+
+    dissolve(pair, { restore }) {
+        const members = this.members(pair);
+        this.unlink(pair);
+        this.model.dissolve(pair);
+        for (const w of members) {
+            const before = this.before.get(id(w));
+            this.forget(w);
+            if (!restore || !before || w.maximizeMode !== 0 || w.fullScreen) {
+                continue;
+            }
+            if (before.maximized) {
+                w.setMaximize(true, true);
+            } else {
+                w.frameGeometry = before.geometry;
+            }
+        }
+        this.log(`pair ${pair.id}: dissolved`);
+    }
+
+    // The pair lost a member; the one left behind takes the whole working area.
+    // `before` is its state from before the pair: un-maximizing it later returns it
+    // there, not to its half. KWin restores to the geometry last set before maximizing,
+    // also when both happen in one turn (probes/12). A window that was maximized before
+    // the pair has no known floating geometry and keeps its half as restore geometry.
+    expand(w, before) {
+        if (w.maximizeMode !== 0 || w.fullScreen) {
+            return;
+        }
+        if (before && !before.maximized) {
+            w.frameGeometry = before.geometry;
+        }
+        w.setMaximize(true, true);
+    }
+
+    forget(w) {
+        this.windows.delete(id(w));
+        this.before.delete(id(w));
+        this.interaction.delete(id(w));
+    }
+
+    // Raise the partner of `w` to just below it, so the pair shows as a unit.
+    raiseTogether(w) {
+        const pair = this.model.pairOf(id(w));
+        if (!pair || pair.suspended) {
+            return;
+        }
+        const partner = this.windows.get(this.model.partnerOf(id(w)));
+        if (partner.minimized || !onCurrentDesktop(partner, this.workspace)) {
+            return;
+        }
+        const order = this.workspace.stackingOrder.filter(x => x.normalWindow);
+        const top = order.length - 1;
+        if (order[top] === w && order[top - 1] === partner) {
+            return;
+        }
+        this.workspace.raiseWindow(partner);
+        this.workspace.raiseWindow(w);
+    }
+
+    // --- KWin to model -----------------------------------------------------------
+
+    eligible(w) {
+        // Windows the compositor itself creates (pid -1, for example a script's own
+        // QML surfaces) also report normalWindow.
+        return w.normalWindow && !w.transient && !w.specialWindow && w.pid !== -1
+            && w.moveable && w.resizeable && !w.fullScreen && !w.deleted;
+    }
+
+    noteActivated(w) {
+        this.history = [w, ...this.history.filter(x => x !== w)];
+    }
+
+    onActivated(w) {
+        if (!w || !this.eligible(w)) {
+            return;
+        }
+        this.noteActivated(w);
+        this.raiseTogether(w);
+    }
+
+    onRemoved(w) {
+        this.history = this.history.filter(x => x !== w);
+        const removed = this.model.removeWindow(id(w));
+        if (!removed) {
+            return;
+        }
+        const survivor = this.windows.get(removed.survivor);
+        const before = this.before.get(id(survivor));
+        this.unlinkWindow(w);
+        this.unlinkWindow(survivor);
+        this.forget(w);
+        this.forget(survivor);
+        this.log(`pair ${removed.pair.id}: ${w.caption} closed, expanding ${survivor.caption}`);
+        this.expand(survivor, before);
+    }
+
+    onMoveResizeStarted(w) {
+        this.interaction.set(id(w), w.resize ? "resize" : "move");
+    }
+
+    // While the user drags a member's edge, the partner follows.
+    onMoveResizeStepped(w) {
+        const pair = this.model.pairOf(id(w));
+        if (!pair || pair.suspended || this.interaction.get(id(w)) !== "resize") {
+            return;
+        }
+        this.followResize(pair, w, { settle: false });
+    }
+
+    onMoveResizeFinished(w) {
+        const mode = this.interaction.get(id(w));
+        this.interaction.delete(id(w));
+        const pair = this.model.pairOf(id(w));
+        if (!pair || pair.suspended) {
+            return;
+        }
+        if (mode === "resize") {
+            this.followResize(pair, w, { settle: true });
+        } else if (mode === "move") {
+            // The user dragged a member out: it stays where they put it, and the
+            // member left behind takes the whole working area.
+            const partner = this.windows.get(this.model.partnerOf(id(w)));
+            const before = this.before.get(id(partner));
+            this.dissolve(pair, { restore: false });
+            this.log(`${w.caption} was moved out of its pair`);
+            this.expand(partner, before);
+        }
+    }
+
+    followResize(pair, w, { settle }) {
+        const [a, b] = this.members(pair);
+        const member = w === a ? "a" : "b";
+        const area = this.workspace.clientArea(this.maximizeArea, a);
+        this.model.setRatio(pair, ratioFromMember(area, pair.orientation, member, w.frameGeometry));
+        if (settle) {
+            this.apply(pair);
+            return;
+        }
+        // Mid-drag only the partner is moved; the dragged window belongs to the user.
+        const resolved = resolvePair(area, pair.orientation, pair.ratio, a.minSize, b.minSize);
+        if (resolved) {
+            this.setGeometry(member === "a" ? b : a, member === "a" ? resolved.b : resolved.a);
+        }
+    }
+
+    // Maximizing or fullscreening a member suspends the pair; restoring resumes it.
+    onPresentationChanged(w) {
+        const pair = this.model.pairOf(id(w));
+        if (!pair) {
+            return;
+        }
+        const suspended = this.members(pair).some(m => m.maximizeMode !== 0 || m.fullScreen);
+        if (suspended === pair.suspended) {
+            return;
+        }
+        pair.suspended = suspended;
+        this.log(`pair ${pair.id}: ${suspended ? "suspended" : "resumed"}`);
+        if (!suspended && this.apply(pair)) {
+            this.raiseTogether(w);
+        }
+    }
+
+    // A member was sent to another virtual desktop: its partner goes with it, so the
+    // pair keeps working there. The partner's own change signal ends up here too and
+    // finds nothing left to do.
+    onDesktopsChanged(w) {
+        const pair = this.model.pairOf(id(w));
+        if (!pair) {
+            return;
+        }
+        const partner = this.windows.get(this.model.partnerOf(id(w)));
+        const allDiffers = partner.onAllDesktops !== w.onAllDesktops;
+        const listDiffers = !sameDesktops(partner, w);
+        if (!allDiffers && !listDiffers) {
+            return;
+        }
+        if (allDiffers) {
+            partner.onAllDesktops = w.onAllDesktops;
+        }
+        if (listDiffers) {
+            partner.desktops = w.desktops;
+        }
+        this.log(`pair ${pair.id}: ${partner.caption} followed ${w.caption} to another desktop`);
+    }
+
+    // Native tiling took the window: let it go rather than fight over geometry.
+    onTileChanged(w) {
+        const pair = this.model.pairOf(id(w));
+        if (pair && w.tile) {
+            this.log(`${w.caption} was tiled natively, releasing its pair`);
+            this.dissolve(pair, { restore: false });
+        }
+    }
+
+    // --- signal bookkeeping ------------------------------------------------------
+
+    link(pair) {
+        for (const w of this.members(pair)) {
+            const links = [];
+            this.connect(links, w.interactiveMoveResizeStarted, () => this.onMoveResizeStarted(w));
+            this.connect(links, w.interactiveMoveResizeStepped, () => this.onMoveResizeStepped(w));
+            this.connect(links, w.interactiveMoveResizeFinished, () => this.onMoveResizeFinished(w));
+            this.connect(links, w.maximizedChanged, () => this.onPresentationChanged(w));
+            this.connect(links, w.fullScreenChanged, () => this.onPresentationChanged(w));
+            this.connect(links, w.tileChanged, () => this.onTileChanged(w));
+            this.connect(links, w.desktopsChanged, () => this.onDesktopsChanged(w));
+            this.links.set(id(w), links);
+        }
+    }
+
+    unlink(pair) {
+        for (const w of this.members(pair)) {
+            this.unlinkWindow(w);
+        }
+    }
+
+    unlinkWindow(w) {
+        this.disconnect(this.links.get(id(w)) ?? []);
+        this.links.delete(id(w));
+    }
+
+    connect(links, signal, handler) {
+        signal.connect(handler);
+        links.push([signal, handler]);
+    }
+
+    disconnect(links) {
+        for (const [signal, handler] of links) {
+            signal.disconnect(handler);
+        }
+        links.length = 0;
+    }
+}
+
+function id(w) {
+    return String(w.internalId);
+}
+
+function centre(w) {
+    return w.frameGeometry.x + w.frameGeometry.width / 2;
+}
+
+function sharesDesktop(p, q) {
+    return p.onAllDesktops || q.onAllDesktops || p.desktops.some(d => q.desktops.includes(d));
+}
+
+function sameDesktops(p, q) {
+    return p.desktops.length === q.desktops.length && p.desktops.every(d => q.desktops.includes(d));
+}
+
+function onCurrentDesktop(w, workspace) {
+    return w.onAllDesktops || w.desktops.includes(workspace.currentDesktop);
+}
