@@ -25,6 +25,7 @@ Item {
             maximizeArea: KWin.MaximizeArea,
             log: (...args) => console.log("origami:", ...args),
             config: readConfig(),
+            defer: f => Qt.callLater(f),
         });
         controller.start();
     }

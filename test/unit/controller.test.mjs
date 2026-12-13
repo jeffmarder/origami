@@ -503,3 +503,154 @@ test("two windows that Focus maximized can be paired and go back to maximized", 
     assert.equal(a.maximizeMode, 3);
     assert.equal(b.maximizeMode, 3);
 });
+
+// --- Hardening ---------------------------------------------------------------------
+
+test("a panel appearing or going re-lays the pair in the new working area", () => {
+    const { ws, c, a, b } = paired();
+    ws.setArea({ x: 0, y: 0, width: 1920, height: 1036 });
+    assert.deepEqual(a.frameGeometry, { x: 0, y: 0, width: 960, height: 1036 });
+    assert.deepEqual(b.frameGeometry, { x: 960, y: 0, width: 960, height: 1036 });
+    ws.setArea({ x: 0, y: 0, width: 1920, height: 1080 });
+    assert.deepEqual(a.frameGeometry, LEFT);
+    assert.deepEqual(b.frameGeometry, RIGHT);
+    ws.setArea({ x: 60, y: 30, width: 1860, height: 1050 });
+    assert.deepEqual(a.frameGeometry, { x: 60, y: 30, width: 930, height: 1050 });
+    assert.deepEqual(b.frameGeometry, { x: 990, y: 30, width: 930, height: 1050 });
+    assert.equal(c.model.pairs.length, 1);
+});
+
+test("the pair keeps its ratio when the working area changes", () => {
+    const { ws, a, b } = paired();
+    a.userResize({ x: 0, y: 0, width: 1440, height: 1080 });
+    ws.setArea({ x: 0, y: 0, width: 1920, height: 1000 });
+    assert.deepEqual(a.frameGeometry, { x: 0, y: 0, width: 1440, height: 1000 });
+    assert.deepEqual(b.frameGeometry, { x: 1440, y: 0, width: 480, height: 1000 });
+});
+
+test("a member moved by other means while the area is unchanged is not pulled back", () => {
+    const { a, b } = paired();
+    const sets = a.sets + b.sets;
+    a.geometry = { x: 40, y: 40, width: 960, height: 1080 };
+    a.frameGeometryChanged.emit();
+    assert.equal(a.sets + b.sets, sets);
+    assert.equal(a.frameGeometry.x, 40);
+});
+
+test("a working-area change during a drag, or while suspended, waits", () => {
+    const { ws, a, b } = paired();
+    a.resize = true;
+    a.interactiveMoveResizeStarted.emit();
+    const sets = b.sets;
+    ws.setArea({ x: 0, y: 0, width: 1920, height: 1036 });
+    assert.equal(b.sets, sets, "nothing is written mid-drag");
+    a.resize = false;
+    a.interactiveMoveResizeFinished.emit();
+    assert.equal(a.frameGeometry.height, 1036);
+    assert.equal(b.frameGeometry.height, 1036);
+
+    a.setMaximize(true, true);
+    ws.setArea({ x: 0, y: 0, width: 1920, height: 1080 });
+    a.restoreGeometry = { x: 0, y: 1, width: 960, height: 1036 };
+    a.setMaximize(false, false);
+    assert.deepEqual(a.frameGeometry, LEFT);
+    assert.deepEqual(b.frameGeometry, RIGHT);
+});
+
+test("a screen size change re-lays pairs even if KWin moved no member", () => {
+    const { ws, a, b } = paired();
+    ws.area = ws.output.area = { x: 0, y: 0, width: 2560, height: 1440 };
+    ws.virtualScreenGeometryChanged.emit();
+    assert.deepEqual(a.frameGeometry, { x: 0, y: 0, width: 1280, height: 1440 });
+    assert.deepEqual(b.frameGeometry, { x: 1280, y: 0, width: 1280, height: 1440 });
+});
+
+test("a working area too small for the members releases the pair", () => {
+    const { ws, c } = setup();
+    const a = ws.open("A", { x: 0, y: 0, width: 900, height: 400 }, { minSize: { width: 900, height: 0 } });
+    const b = ws.open("B", { x: 950, y: 0, width: 900, height: 400 }, { minSize: { width: 900, height: 0 } });
+    c.pairActive();
+    assert.equal(c.model.pairs.length, 1);
+    ws.setArea({ x: 200, y: 0, width: 1720, height: 1080 });
+    assert.equal(c.model.pairs.length, 0);
+    assert.equal(a.linked + b.linked, 0);
+});
+
+test("pairing maximized windows does not pass through a suspended state", () => {
+    const ws = new FakeWorkspace();
+    const logs = [];
+    const c = new Controller({ workspace: ws, maximizeArea: 2, log: (...x) => logs.push(x.join(" ")) });
+    c.start();
+    const a = ws.open("A", { x: 100, y: 100, width: 640, height: 480 });
+    const b = ws.open("B", { x: 300, y: 100, width: 640, height: 480 });
+    a.setMaximize(true, true);
+    b.setMaximize(true, true);
+    ws.deferred = [];
+    c.pairActive();
+    ws.flush();
+    assert.deepEqual(logs.filter(l => /suspended|resumed/.test(l)), []);
+    assert.equal(c.model.pairs[0].suspended, false);
+    // The user maximizing a member afterwards still suspends it.
+    a.setMaximize(true, true);
+    ws.flush();
+    assert.equal(c.model.pairs[0].suspended, true);
+});
+
+test("nothing is written to a window that is being destroyed", () => {
+    const { ws, c, a, b } = paired();
+    const top = ws.open("C");
+    b.deleted = true; // KWin marks it before windowRemoved arrives
+    const sets = a.sets + b.sets, raises = ws.raises;
+    ws.activate(a);
+    c.apply(c.model.pairs[0]);
+    ws.setArea({ x: 0, y: 0, width: 1920, height: 1000 });
+    assert.equal(b.sets, 0 + (sets - a.sets), "the dying window is not written to");
+    assert.equal(ws.raises, raises, "and not raised");
+    assert.ok(top);
+});
+
+// A controller whose deferred work runs when the test says so, as it does in KWin.
+function deferring() {
+    const ws = new FakeWorkspace();
+    const queue = [];
+    const c = new Controller({ workspace: ws, maximizeArea: 2, defer: f => queue.push(f) });
+    c.start();
+    const a = ws.open("A", { x: 100, y: 100, width: 640, height: 480 });
+    const b = ws.open("B", { x: 600, y: 200, width: 640, height: 480 });
+    c.pairActive();
+    const later = () => { while (queue.length) queue.shift()(); };
+    return { ws, c, a, b, queue, later };
+}
+
+test("the output a pair is on is switched off: the pair ends up on the other, on screen", () => {
+    const { ws, a, b, later } = deferring();
+    const second = ws.addOutput("fake-1", { x: 1920, y: 0, width: 1920, height: 1080 });
+    b.sendToOutput(second);
+    later();
+    assert.deepEqual(b.frameGeometry, { x: 2880, y: 0, width: 960, height: 1080 });
+    ws.removeOutput(second);
+    later();
+    assert.deepEqual(a.frameGeometry, LEFT);
+    assert.deepEqual(b.frameGeometry, RIGHT);
+});
+
+test("several changes in one go cause one re-layout", () => {
+    const { ws, a, b, queue, later } = deferring();
+    const second = ws.addOutput("fake-1", { x: 1920, y: 0, width: 1920, height: 1080 });
+    b.sendToOutput(second);
+    later();
+    ws.removeOutput(second);
+    assert.equal(queue.length, 1);
+    later();
+    assert.equal(queue.length, 0);
+    assert.deepEqual(a.frameGeometry, LEFT);
+});
+
+test("a re-layout that is still waiting is dropped when the pair goes away", () => {
+    const { ws, c, a, b, later } = deferring();
+    ws.setArea({ x: 0, y: 0, width: 1920, height: 1036 });
+    c.unpairActive();
+    const sets = a.sets + b.sets;
+    later();
+    assert.equal(a.sets + b.sets, sets);
+});

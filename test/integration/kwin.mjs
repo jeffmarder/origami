@@ -107,6 +107,16 @@ export async function open(caption, ...min) {
     throw new Error(`window ${caption} did not appear`);
 }
 
+// Start a client that has no caption to wait for, such as tools/testpanel.qml.
+export async function start(name, command, ...args) {
+    clients.set(name, spawn(command, args, { stdio: "ignore" }));
+    await sleep(1200);
+}
+
+export function run(command, ...args) {
+    return execFileSync(command, args, { encoding: "utf8" });
+}
+
 export async function close(caption) {
     clients.get(caption).kill();
     clients.delete(caption);

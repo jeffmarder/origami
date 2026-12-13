@@ -11,8 +11,10 @@ const MAXIMIZE_FULL = 3; // KWin::MaximizeFull
 
 export class Controller {
     // `config` is what makeConfig() returns. Without one, Focus is off.
-    constructor({ workspace, maximizeArea, log = () => {}, config = makeConfig({ focus: false }) }) {
+    // `defer` runs a function once the compositor has finished what it is doing now.
+    constructor({ workspace, maximizeArea, log = () => {}, config = makeConfig({ focus: false }), defer = f => f() }) {
         this.config = config;
+        this.defer = defer;
         this.workspace = workspace;
         this.maximizeArea = maximizeArea;
         this.log = log;
@@ -22,6 +24,7 @@ export class Controller {
         this.before = new Map(); // id -> state before pairing
         this.interaction = new Map(); // id -> "move" | "resize", while the user drags
         this.requested = new Map(); // id -> geometry the user's drag last asked for
+        this.unmaximizing = new Set(); // ids the script un-maximized; KWin applies it later
         this.history = []; // eligible windows, most recently active first
         this.globalLinks = [];
     }
@@ -35,6 +38,7 @@ export class Controller {
         this.connect(this.globalLinks, ws.windowAdded, w => this.onAdded(w));
         this.connect(this.globalLinks, ws.windowActivated, w => this.onActivated(w));
         this.connect(this.globalLinks, ws.windowRemoved, w => this.onRemoved(w));
+        this.connect(this.globalLinks, ws.virtualScreenGeometryChanged, () => this.onScreensChanged());
         this.log("started");
     }
 
@@ -49,6 +53,7 @@ export class Controller {
         this.before.clear();
         this.interaction.clear();
         this.requested.clear();
+        this.unmaximizing.clear();
         this.history = [];
         this.log("stopped");
     }
@@ -83,6 +88,9 @@ export class Controller {
                 geometry: rect(w.frameGeometry),
             });
             if (w.maximizeMode !== 0) {
+                // Applied later: until then the window still reads as maximized, which
+                // must not count as the user maximizing a member.
+                this.unmaximizing.add(id(w));
                 w.setMaximize(false, false);
             }
             this.windows.set(id(w), w);
@@ -129,7 +137,10 @@ export class Controller {
             return true;
         }
         const [a, b] = this.members(pair);
-        const area = this.workspace.clientArea(this.maximizeArea, anchor);
+        if (a.deleted || b.deleted) {
+            return true; // windowRemoved is on its way and cleans up
+        }
+        const area = rect(this.workspace.clientArea(this.maximizeArea, anchor));
         const resolved = resolvePair(area, pair.orientation, pair.ratio, a.minSize, b.minSize);
         if (!resolved) {
             this.log(`pair ${pair.id}: the members do not fit, releasing`);
@@ -137,13 +148,33 @@ export class Controller {
             return false;
         }
         pair.ratio = resolved.ratio;
+        pair.area = area;
         this.setGeometry(a, resolved.a);
         this.setGeometry(b, resolved.b);
         return true;
     }
 
+    // Lay the pair out again in the working area `anchor` is on, after KWin has finished
+    // reacting to whatever changed. When an output is switched off, KWin reports the new
+    // output first and moves the windows afterwards, by the distance between the outputs;
+    // a layout written in between is shifted off screen by that move (seen in the
+    // sandbox: a member ended at x = -960).
+    relayout(pair, anchor) {
+        pair.relayoutAnchor = anchor;
+        if (pair.relayoutPending) {
+            return;
+        }
+        pair.relayoutPending = true;
+        this.defer(() => {
+            pair.relayoutPending = false;
+            if (this.model.pairOf(pair.a) === pair && !pair.relayoutAnchor.deleted) {
+                this.apply(pair, pair.relayoutAnchor);
+            }
+        });
+    }
+
     setGeometry(w, target) {
-        if (!sameRect(rect(w.frameGeometry), target)) {
+        if (!w.deleted && !sameRect(rect(w.frameGeometry), target)) {
             w.frameGeometry = target;
         }
     }
@@ -155,7 +186,7 @@ export class Controller {
         for (const w of members) {
             const before = this.before.get(id(w));
             this.forget(w);
-            if (!restore || !before || w.maximizeMode !== 0 || w.fullScreen) {
+            if (!restore || !before || w.deleted || w.maximizeMode !== 0 || w.fullScreen) {
                 continue;
             }
             if (before.maximized) {
@@ -173,7 +204,7 @@ export class Controller {
     // also when both happen in one turn (probes/12). A window that was maximized before
     // the pair has no known floating geometry and keeps its half as restore geometry.
     expand(w, before) {
-        if (w.maximizeMode !== 0 || w.fullScreen) {
+        if (w.deleted || w.maximizeMode !== 0 || w.fullScreen) {
             return;
         }
         if (before && !before.maximized) {
@@ -187,6 +218,7 @@ export class Controller {
         this.before.delete(id(w));
         this.interaction.delete(id(w));
         this.requested.delete(id(w));
+        this.unmaximizing.delete(id(w));
     }
 
     // Raise the partner of `w` to just below it, so the pair shows as a unit.
@@ -196,6 +228,9 @@ export class Controller {
             return;
         }
         const partner = this.windows.get(this.model.partnerOf(id(w)));
+        if (w.deleted || partner.deleted) {
+            return;
+        }
         if (partner.minimized || !onCurrentDesktop(partner, this.workspace)) {
             return;
         }
@@ -324,11 +359,15 @@ export class Controller {
 
     // Maximizing or fullscreening a member suspends the pair; restoring resumes it.
     onPresentationChanged(w) {
+        if (w.maximizeMode === 0) {
+            this.unmaximizing.delete(id(w));
+        }
         const pair = this.model.pairOf(id(w));
         if (!pair) {
             return;
         }
-        const suspended = this.members(pair).some(m => m.maximizeMode !== 0 || m.fullScreen);
+        const suspended = this.members(pair).some(m =>
+            (m.maximizeMode !== 0 && !this.unmaximizing.has(id(m))) || m.fullScreen);
         if (suspended === pair.suspended) {
             return;
         }
@@ -336,6 +375,41 @@ export class Controller {
         this.log(`pair ${pair.id}: ${suspended ? "suspended" : "resumed"}`);
         if (!suspended && this.apply(pair, w)) {
             this.raiseTogether(w);
+        }
+    }
+
+    // The working area changed under a pair: a panel appeared, went or was resized, or
+    // the screen changed size. KWin adjusts windows itself when that happens, but not back
+    // into a pair (probes/13), so the pair is laid out again.
+    //
+    // A member's geometry changing is the cue, because by then clientArea() reports the
+    // new area; when a panel's window is removed it still reports the old one. Nothing
+    // is done unless the area differs from the one the pair was last laid out in, so a
+    // window moved by other means is not pulled back.
+    onGeometryChanged(w) {
+        const pair = this.model.pairOf(id(w));
+        if (!pair || pair.suspended || !pair.area || this.members(pair).some(m => this.interaction.has(id(m)))) {
+            return;
+        }
+        if (w.deleted || this.unmaximizing.has(id(w))) {
+            return;
+        }
+        // Members on different outputs are on their way to one; onOutputChanged deals
+        // with that, and acting here as well would send them back and forth.
+        const [a, b] = this.members(pair);
+        if (a.output !== b.output) {
+            return;
+        }
+        const area = rect(this.workspace.clientArea(this.maximizeArea, w));
+        if (!sameRect(area, pair.area)) {
+            this.log(`pair ${pair.id}: the working area changed`);
+            this.relayout(pair, w);
+        }
+    }
+
+    onScreensChanged() {
+        for (const pair of this.model.pairs) {
+            this.onGeometryChanged(this.windows.get(pair.a));
         }
     }
 
@@ -347,7 +421,7 @@ export class Controller {
             return;
         }
         this.log(`pair ${pair.id}: ${w.caption} is now on ${w.output.name}`);
-        this.apply(pair, w);
+        this.relayout(pair, w);
     }
 
     // A member was sent to another virtual desktop: its partner goes with it, so the
@@ -395,6 +469,7 @@ export class Controller {
             this.connect(links, w.tileChanged, () => this.onTileChanged(w));
             this.connect(links, w.desktopsChanged, () => this.onDesktopsChanged(w));
             this.connect(links, w.outputChanged, () => this.onOutputChanged(w));
+            this.connect(links, w.frameGeometryChanged, () => this.onGeometryChanged(w));
             this.links.set(id(w), links);
         }
     }

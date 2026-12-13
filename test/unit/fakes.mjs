@@ -88,6 +88,15 @@ export class FakeWindow {
 
     setMaximize(vertical, horizontal) {
         const full = vertical && horizontal;
+        if (this.workspace.deferred && !this.applyingDeferred) {
+            // As in KWin: the request is applied after the script's turn has ended.
+            this.workspace.deferred.push(() => {
+                this.applyingDeferred = true;
+                this.setMaximize(vertical, horizontal);
+                this.applyingDeferred = false;
+            });
+            return;
+        }
         if (full === (this.maximizeMode === 3)) {
             return;
         }
@@ -156,6 +165,8 @@ export class FakeWorkspace {
         this.stackingOrder = []; // bottom first, as in KWin
         this.activeWindow = null;
         this.windowAdded = new FakeSignal();
+        this.virtualScreenGeometryChanged = new FakeSignal();
+        this.deferred = null; // set to [] to make setMaximize take effect on flush()
         this.windowActivated = new FakeSignal();
         this.windowRemoved = new FakeSignal();
         this.raises = 0;
@@ -163,6 +174,58 @@ export class FakeWorkspace {
 
     clientArea(option, w) {
         return { ...w.output.area };
+    }
+
+    flush() {
+        const pending = this.deferred;
+        this.deferred = [];
+        for (const f of pending) {
+            f();
+        }
+    }
+
+    // A panel appears, goes or changes size. As KWin does, windows are pushed inside the
+    // new area but not grown back (probes/13).
+    setArea(area, output = this.output) {
+        const old = output.area;
+        output.area = area;
+        if (output === this.output) {
+            this.area = area;
+        }
+        const affected = this.stackingOrder.filter(w => w.output === output);
+        for (const w of affected) {
+            const g = w.geometry;
+            if (w.maximizeMode === 3) {
+                w.geometry = { ...area };
+            } else if (area.height < old.height || area.width < old.width) {
+                w.geometry = { x: Math.max(g.x, area.x), y: Math.max(g.y, area.y),
+                    width: Math.min(g.width, area.width), height: Math.min(g.height, area.height) };
+            } else {
+                w.geometry = { ...g, y: g.y + 1 }; // nudged, as observed, not restored
+            }
+        }
+        // KWin works out every window's new geometry first; the signals follow.
+        for (const w of affected) {
+            w.frameGeometryChanged.emit();
+        }
+    }
+
+    // An output is switched off. As seen in KWin 6.7: the windows on it are told their
+    // new output first, and only then moved over by the distance between the outputs.
+    removeOutput(output, to = this.output) {
+        this.outputs = this.outputs.filter(o => o !== output);
+        const moved = this.stackingOrder.filter(w => w.output === output);
+        const before = new Map(moved.map(w => [w, w.geometry.x]));
+        for (const w of moved) {
+            w.output = to;
+            w.outputChanged.emit();
+        }
+        for (const w of moved) {
+            const shift = to.area.x - output.area.x;
+            w.geometry = { ...w.geometry, x: w.geometry.x + shift };
+            w.frameGeometryChanged.emit();
+        }
+        return before;
     }
 
     addOutput(name, area) {
