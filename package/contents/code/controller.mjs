@@ -189,8 +189,11 @@ export class Controller {
             if (!restore || !before || w.deleted || w.maximizeMode !== 0 || w.fullScreen) {
                 continue;
             }
-            if (before.maximized) {
-                w.setMaximize(true, true);
+            // A window Focus would open maximized goes back to maximized, whatever shape
+            // it had when it was paired: that shape is often the half left over from an
+            // earlier pair. It becomes the geometry the window un-maximizes to.
+            if (before.maximized || this.focusApplies(w)) {
+                this.expand(w, before);
             } else {
                 w.frameGeometry = before.geometry;
             }
@@ -256,8 +259,12 @@ export class Controller {
     // float list. A window that already arrives maximized, fullscreen or minimized was
     // put that way by the application or a window rule and is left alone.
     wantsFocus(w) {
-        return this.config.focus && this.eligible(w) && w.maximizable
-            && w.maximizeMode === 0 && !w.minimized
+        return this.eligible(w) && this.focusApplies(w) && w.maximizeMode === 0 && !w.minimized;
+    }
+
+    // Is this a window whose normal state, under the current settings, is maximized?
+    focusApplies(w) {
+        return this.config.focus && w.maximizable
             && !classMatches(this.config.floatClasses, w.resourceClass);
     }
 

@@ -654,3 +654,63 @@ test("a re-layout that is still waiting is dropped when the pair goes away", () 
     later();
     assert.equal(a.sets + b.sets, sets);
 });
+
+// --- Separating under Focus --------------------------------------------------------
+
+// Reported from the first live trial: after dragging a member out of a pair and pairing
+// the two again, "separate" maximized one window and left the other at half width.
+// The dragged-out window had kept its half-pair shape, and that was restored as its
+// state from before the pair.
+test("with Focus on, separating maximizes both members whatever shape they had", () => {
+    const { ws, c } = focused();
+    const konsole = ws.open("Konsole", { x: 100, y: 100, width: 800, height: 500 });
+    const kate = ws.open("Kate", { x: 200, y: 150, width: 900, height: 600 });
+    c.pairActive();
+    kate.userMove(300, 200); // dragged out: keeps its half shape, Konsole is maximized
+    assert.equal(kate.frameGeometry.width, 960);
+    assert.equal(konsole.maximizeMode, 3);
+    ws.activate(konsole);
+    ws.activate(kate);
+    c.pairActive();
+    c.unpairActive();
+    assert.equal(konsole.maximizeMode, 3);
+    assert.equal(kate.maximizeMode, 3);
+});
+
+test("with Focus on, dissolve all maximizes every member", () => {
+    const { ws, c } = focused();
+    const ws4 = ["A", "B", "C", "D"].map((n, i) => ws.open(n, { x: 100 * i, y: 50, width: 700, height: 500 }));
+    for (const w of ws4) {
+        w.setMaximize(false, false); // the user had un-maximized them all
+    }
+    ws.activate(ws4[0]); ws.activate(ws4[1]); c.pairActive();
+    ws.activate(ws4[2]); ws.activate(ws4[3]); c.pairActive();
+    assert.equal(c.model.pairs.length, 2);
+    c.dissolveAll();
+    assert.deepEqual(ws4.map(w => w.maximizeMode), [3, 3, 3, 3]);
+});
+
+test("a separated window un-maximizes to where it was before the pair", () => {
+    const { ws, c } = focused();
+    const a = ws.open("A", { x: 100, y: 100, width: 800, height: 500 });
+    const b = ws.open("B", { x: 200, y: 150, width: 900, height: 600 });
+    a.setMaximize(false, false);
+    b.setMaximize(false, false);
+    c.pairActive();
+    c.unpairActive();
+    a.setMaximize(false, false);
+    b.setMaximize(false, false);
+    assert.deepEqual(a.frameGeometry, { x: 100, y: 100, width: 800, height: 500 });
+    assert.deepEqual(b.frameGeometry, { x: 200, y: 150, width: 900, height: 600 });
+});
+
+test("a separated window on the float list goes back to its place, not maximized", () => {
+    const { ws, c } = focused();
+    const d = ws.open("Dolphin", { x: 100, y: 100, width: 800, height: 500 }, { resourceClass: "org.kde.dolphin" });
+    const a = ws.open("A", { x: 200, y: 150, width: 900, height: 600 });
+    c.pairActive();
+    c.unpairActive();
+    assert.equal(d.maximizeMode, 0);
+    assert.deepEqual(d.frameGeometry, { x: 100, y: 100, width: 800, height: 500 });
+    assert.equal(a.maximizeMode, 3);
+});
