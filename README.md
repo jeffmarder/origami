@@ -86,7 +86,7 @@ script off and on again after an update still ran the old code.
 
 | Action | Default | Name in the shortcut settings |
 |---|---|---|
-| Pair the active window with the one that was active before it | Meta+Alt+P | Origami: Pair Active Window with Previous Window |
+| Pair the active window with the one that was active before it | Meta+Alt+J | Origami: Pair Active Window with Previous Window |
 | Separate the active window's pair | Meta+Alt+U | Origami: Separate Active Window's Pair |
 | Separate every pair | Meta+Alt+Backspace | Origami: Dissolve All Arrangements |
 

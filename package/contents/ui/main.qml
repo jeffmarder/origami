@@ -41,7 +41,7 @@ Item {
     ShortcutHandler {
         name: "OrigamiPair"
         text: "Origami: Pair Active Window with Previous Window"
-        sequence: "Meta+Alt+P"
+        sequence: "Meta+Alt+J"
         onActivated: root.controller.pairActive()
     }
     ShortcutHandler {
