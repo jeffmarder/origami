@@ -63,9 +63,9 @@ export async function shortcut(name) {
     await settle();
 }
 
-// Drive the pointer; see tools/pointer for the actions.
+// Drive the pointer; see tools/input for the actions.
 export async function pointer(...actions) {
-    execFileSync(join(root, "tools/pointer"), actions.map(String), { stdio: ["ignore", "ignore", "inherit"] });
+    execFileSync(join(root, "tools/input"), actions.map(String), { stdio: ["ignore", "ignore", "inherit"] });
     await settle();
 }
 

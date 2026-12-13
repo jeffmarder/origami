@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Move and click the pointer in the sandbox compositor.
+"""Move and click the pointer, and press keys, in the sandbox compositor.
 
-    tools/pointer ACTION...        (run inside tools/sandbox)
+    tools/input ACTION...        (run inside tools/sandbox)
 
 Actions, executed in order:
     move X Y          jump to a position (global coordinates)
     glide X Y         move there in small steps
     down | up         press or release the left button
+    keydown CODE      press a key (Linux evdev code: 56 left Alt, 15 Tab, 42 left Shift)
+    keyup CODE        release it
     sleep SECONDS
 
 Example, dragging a window edge 200 px to the right:
-    tools/pointer move 960 500 down glide 1160 500 up
+    tools/input move 960 500 down glide 1160 500 up
+
+Example, holding Alt and pressing Tab twice:
+    tools/input keydown 56 keydown 15 keyup 15 keydown 15 keyup 15 sleep 1 keyup 56
 
 KWin hands out an emulated-input connection (libei) over D-Bus on
 org.kde.KWin /org/kde/KWin/EIS/RemoteDesktop. That is the interface the desktop portal
@@ -26,8 +31,8 @@ import time
 from PySide6.QtCore import QCoreApplication
 from PySide6.QtDBus import QDBusConnection, QDBusInterface, QDBusMessage
 
-POINTER_PORTAL_CAPABILITY = 2
-CAP_POINTER, CAP_POINTER_ABSOLUTE, CAP_BUTTON = 1 << 0, 1 << 1, 1 << 5
+KEYBOARD_AND_POINTER = 1 | 2  # capability numbers of the remote desktop portal
+CAP_POINTER, CAP_POINTER_ABSOLUTE, CAP_KEYBOARD, CAP_BUTTON = 1 << 0, 1 << 1, 1 << 2, 1 << 5
 EV_DISCONNECT, EV_SEAT_ADDED, EV_DEVICE_ADDED, EV_DEVICE_RESUMED = 2, 3, 5, 8
 BTN_LEFT = 0x110
 STEP_PX, STEP_SECONDS = 10, 0.01
@@ -49,6 +54,7 @@ for name, restype, argtypes in [
     ("ei_device_start_emulating", None, [P, ctypes.c_uint32]),
     ("ei_device_pointer_motion_absolute", None, [P, ctypes.c_double, ctypes.c_double]),
     ("ei_device_button_button", None, [P, ctypes.c_uint32, ctypes.c_bool]),
+    ("ei_device_keyboard_key", None, [P, ctypes.c_uint32, ctypes.c_bool]),
     ("ei_device_frame", None, [P, ctypes.c_uint64]),
     ("ei_now", ctypes.c_uint64, [P]),
 ]:
@@ -58,50 +64,56 @@ ei_lib.ei_seat_bind_capabilities.restype = None  # variadic, ends with a null
 
 
 def connect():
-    """Returns (ei context, absolute pointer device). Keeps the D-Bus name alive."""
+    """Returns (ei context, pointer device, keyboard device, bus). The bus object is
+    returned because KWin drops the connection when the caller leaves the bus."""
     bus = QDBusConnection.sessionBus()
     iface = QDBusInterface("org.kde.KWin", "/org/kde/KWin/EIS/RemoteDesktop",
                            "org.kde.KWin.EIS.RemoteDesktop", bus)
-    reply = iface.call("connectToEIS", POINTER_PORTAL_CAPABILITY)
+    reply = iface.call("connectToEIS", KEYBOARD_AND_POINTER)
     if reply.type() != QDBusMessage.MessageType.ReplyMessage:
-        sys.exit(f"pointer: connectToEIS failed: {reply.errorMessage()}")
+        sys.exit(f"input: connectToEIS failed: {reply.errorMessage()}")
     fd = os.dup(reply.arguments()[0].fileDescriptor())
     ei = ei_lib.ei_new_sender(None)
     if ei_lib.ei_setup_backend_fd(ei, fd) != 0:
-        sys.exit("pointer: libei refused the connection")
+        sys.exit("input: libei refused the connection")
     poller = select.poll()
     poller.register(ei_lib.ei_get_fd(ei), select.POLLIN)
     deadline = time.monotonic() + 5
+    pointer = keyboard = None
     while time.monotonic() < deadline:
         poller.poll(100)
         ei_lib.ei_dispatch(ei)
         while event := ei_lib.ei_get_event(ei):
             kind = ei_lib.ei_event_get_type(event)
-            device = None
             if kind == EV_SEAT_ADDED:
                 ei_lib.ei_seat_bind_capabilities(
                     P(ei_lib.ei_event_get_seat(event)), ctypes.c_int(CAP_POINTER),
-                    ctypes.c_int(CAP_POINTER_ABSOLUTE), ctypes.c_int(CAP_BUTTON), P(None))
+                    ctypes.c_int(CAP_POINTER_ABSOLUTE), ctypes.c_int(CAP_BUTTON),
+                    ctypes.c_int(CAP_KEYBOARD), P(None))
             elif kind == EV_DEVICE_RESUMED:
                 candidate = ei_lib.ei_event_get_device(event)
-                if ei_lib.ei_device_has_capability(candidate, CAP_POINTER_ABSOLUTE):
-                    device = ei_lib.ei_device_ref(candidate)
+                if not pointer and ei_lib.ei_device_has_capability(candidate, CAP_POINTER_ABSOLUTE):
+                    pointer = ei_lib.ei_device_ref(candidate)
+                    ei_lib.ei_device_start_emulating(pointer, 1)
+                if not keyboard and ei_lib.ei_device_has_capability(candidate, CAP_KEYBOARD):
+                    keyboard = ei_lib.ei_device_ref(candidate)
+                    if keyboard != pointer:
+                        ei_lib.ei_device_start_emulating(keyboard, 1)
             elif kind == EV_DISCONNECT:
-                sys.exit("pointer: KWin closed the connection")
+                sys.exit("input: KWin closed the connection")
             ei_lib.ei_event_unref(event)
-            if device:
-                ei_lib.ei_device_start_emulating(device, 1)
-                return ei, device, bus
-    sys.exit("pointer: no absolute pointer device was offered")
+        if pointer and keyboard:
+            return ei, pointer, keyboard, bus
+    sys.exit("input: KWin did not offer both a pointer and a keyboard device")
 
 
 def main(actions):
     app = QCoreApplication(sys.argv[:1])
-    ei, device, _bus = connect()
+    ei, device, keyboard, _bus = connect()
     position = None
 
-    def frame():
-        ei_lib.ei_device_frame(device, ei_lib.ei_now(ei))
+    def frame(of=None):
+        ei_lib.ei_device_frame(of or device, ei_lib.ei_now(ei))
         ei_lib.ei_dispatch(ei)
         time.sleep(STEP_SECONDS)
 
@@ -126,11 +138,15 @@ def main(actions):
         elif action in ("down", "up"):
             ei_lib.ei_device_button_button(device, BTN_LEFT, action == "down")
             frame()
+        elif action in ("keydown", "keyup"):
+            ei_lib.ei_device_keyboard_key(keyboard, int(actions[i + 1]), action == "keydown")
+            frame(keyboard)
+            i += 1
         elif action == "sleep":
             time.sleep(float(actions[i + 1]))
             i += 1
         else:
-            sys.exit(f"pointer: unknown action {action}")
+            sys.exit(f"input: unknown action {action}")
         i += 1
     time.sleep(0.1)
     ei_lib.ei_dispatch(ei)

@@ -164,7 +164,7 @@ directories. It does not touch the desktop session it is started from.
 - `tools/sandbox -- command` runs a command against such a compositor. `--visible` shows
   it as a window, `--outputs N` gives it several screens.
 - `tools/probe script.js` runs a KWin script in it and prints what the script printed.
-- `tools/pointer` moves and clicks the pointer in it, through KWin's emulated-input
+- `tools/input` moves and clicks the pointer and presses keys in it, through KWin's emulated-input
   interface.
 - `tools/testwindow.qml`, `tools/testdialog.qml` and `tools/testpanel.qml` are clients to
   test with: a plain window, a window with a modal dialog, and a stand-in for a panel.
