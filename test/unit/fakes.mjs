@@ -64,7 +64,15 @@ export class FakeWindow {
 
     set frameGeometry(g) {
         this.sets++;
-        this.geometry = { x: g.x, y: g.y, width: g.width, height: g.height };
+        // A stubborn client takes the position and keeps the size it wants.
+        const next = this.stubborn
+            ? { x: g.x, y: g.y, width: this.stubborn.width, height: this.stubborn.height }
+            : { x: g.x, y: g.y, width: g.width, height: g.height };
+        const same = ["x", "y", "width", "height"].every(k => next[k] === this.geometry[k]);
+        this.geometry = next;
+        if (same) {
+            return;
+        }
         this.frameGeometryChanged.emit();
         this.updateOutput();
     }
@@ -143,6 +151,12 @@ export class FakeWindow {
         this.resize = false;
         this.interactiveMoveResizeFinished.emit();
         this.geometry = { ...previous };
+        this.frameGeometryChanged.emit();
+    }
+
+    // The application changes its own size; nobody is dragging.
+    selfResize(width, height) {
+        this.geometry = { ...this.geometry, width, height };
         this.frameGeometryChanged.emit();
     }
 

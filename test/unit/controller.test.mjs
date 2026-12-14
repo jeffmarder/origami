@@ -874,3 +874,33 @@ test("the layout is told whether to highlight both members", () => {
     c.setConfig(makeConfig({ pairSwitcher: true, pairHighlight: false, focus: false }));
     assert.equal(registry.highlight, false);
 });
+
+// --- A member that changes its own size ------------------------------------------------
+
+test("a member that resizes itself is put back in its place", () => {
+    const { b } = paired();
+    b.selfResize(1900, 1000);
+    assert.deepEqual(b.frameGeometry, RIGHT);
+});
+
+test("a size within a pixel of its place is left alone", () => {
+    const { b } = paired();
+    const sets = b.sets;
+    b.geometry = { x: 960.6, y: 0, width: 959.4, height: 1080 };
+    b.frameGeometryChanged.emit();
+    assert.equal(b.sets, sets);
+});
+
+test("a member that will not stay in its place is left after three tries", () => {
+    const { b } = paired();
+    b.stubborn = { width: 1900, height: 1000 };
+    const start = b.sets;
+    for (let i = 0; i < 6; i++) {
+        b.selfResize(1900, 1000 - i);
+    }
+    assert.equal(b.sets - start, 3, "three tries, then no more writes");
+    b.stubborn = null;
+    b.selfResize(960, 1080); // back in its place: the count starts again
+    b.selfResize(1900, 1000);
+    assert.deepEqual(b.frameGeometry, RIGHT);
+});

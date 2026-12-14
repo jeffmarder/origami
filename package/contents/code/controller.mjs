@@ -7,6 +7,9 @@ import { Model } from "./model.mjs";
 import { resolvePair, ratioFromMember, rect, sameRect } from "./layout.mjs";
 import { classMatches, makeConfig } from "./focus.mjs";
 
+// How often a member that changed its own size is put back before it is left alone.
+const MAX_PUT_BACK = 3;
+
 const MAXIMIZE_FULL = 3; // KWin::MaximizeFull
 
 export class Controller {
@@ -188,6 +191,7 @@ export class Controller {
         }
         pair.ratio = resolved.ratio;
         pair.area = area;
+        pair.slots = { [pair.a]: resolved.a, [pair.b]: resolved.b };
         this.setGeometry(a, resolved.a);
         this.setGeometry(b, resolved.b);
         return true;
@@ -518,6 +522,32 @@ export class Controller {
         if (!sameRect(area, pair.area)) {
             this.log(`pair ${pair.id}: the working area changed`);
             this.relayout(pair, w);
+            return;
+        }
+        this.keepInPlace(pair, w);
+    }
+
+    // A member changed its size with nobody dragging it: an application restoring a
+    // remembered size, for example. It is put back in its place. An application that
+    // will not stay there is left alone after a few tries, until it next fits. A member
+    // that was only moved, by a shortcut or another script, is not touched.
+    keepInPlace(pair, w) {
+        const slot = pair.slots && pair.slots[id(w)];
+        if (!slot) {
+            return;
+        }
+        pair.strays = pair.strays || {};
+        if (nearSize(rect(w.frameGeometry), slot)) {
+            pair.strays[id(w)] = 0;
+            return;
+        }
+        const tries = (pair.strays[id(w)] || 0) + 1;
+        pair.strays[id(w)] = tries;
+        if (tries <= MAX_PUT_BACK) {
+            this.log(`pair ${pair.id}: ${w.caption} changed its own size, putting it back`);
+            this.relayout(pair, w);
+        } else if (tries === MAX_PUT_BACK + 1) {
+            this.log(`pair ${pair.id}: ${w.caption} does not stay in its place, leaving it`);
         }
     }
 
@@ -629,6 +659,12 @@ function shapeAtDrop(drop, floating, cursor) {
         x = Math.round(cursor.x - (cursor.x - drop.x) * floating.width / drop.width);
     }
     return { x, y: drop.y, width: floating.width, height: floating.height };
+}
+
+// The same size to within a pixel or two. KWin snaps geometry to the screen's pixels,
+// so on a scaled screen a window does not end up at exactly the numbers it was given.
+function nearSize(p, q) {
+    return Math.abs(p.width - q.width) < 2 && Math.abs(p.height - q.height) < 2;
 }
 
 function sharesDesktop(p, q) {

@@ -30,6 +30,8 @@ one thing:
 - When a panel appears or goes, or a screen is switched off, the pair is laid out again
   in the space that is left.
 - Tiling a member with KWin's own quick tiling releases the pair.
+- A member whose application changes the window's size by itself is put back in its
+  place. After three tries in a row it is left alone.
 
 Separating a pair puts both windows back as they were: maximized if Focus applies to
 them, at their earlier place otherwise. The script never closes a window.
@@ -231,8 +233,9 @@ directories. It does not touch the desktop session it is started from.
   emulated-input interface.
 - `tools/screenshot file.png` saves a picture of its screen. The switcher test does not
   judge what the layout draws; a screenshot looked at by a person does.
-- `tools/testwindow.qml`, `tools/testdialog.qml` and `tools/testpanel.qml` are clients to
-  test with: a plain window, a window with a modal dialog, and a stand-in for a panel.
+- `tools/testwindow.qml`, `tools/testdialog.qml`, `tools/testpanel.qml` and
+  `tools/testresizer.qml` are clients to test with: a plain window, a window with a
+  modal dialog, a stand-in for a panel, and a window that changes its own size.
 
 `probes/` holds the small scripts that were used to find out how KWin's scripting API
 behaves, kept as a record of what was checked.
