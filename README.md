@@ -13,10 +13,6 @@ machine.
 
 ![A 54-second demo: pairing two windows, resizing the pair, stacking a third window in tabs, Alt+Tab, taking a window out, a full-screen stack](assets/demo.gif)
 
-![A terminal and a document viewer stacked in tabs on the left, paired with an editor on the right](assets/stack.png)
-
-![The chooser: the windows the active one can be paired with](assets/chooser.png)
-
 ## What it does
 
 **Focus.** An ordinary application window opens maximized. Applications on a float list
