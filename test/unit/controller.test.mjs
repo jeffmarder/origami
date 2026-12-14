@@ -1381,3 +1381,10 @@ test("a filling stack paired and separated again fills the area again", () => {
     assert.deepEqual(a.frameGeometry, FILL);
     assert.deepEqual(e.frameGeometry, { x: 900, y: 0, width: 300, height: 300 });
 });
+
+test("a window taken out of a stack in a pair stays in front of the pair", () => {
+    const { ws, c, d } = stackedInPair();
+    c.unpairActive();
+    assert.equal(ws.stackingOrder.at(-1), d);
+    assert.equal(ws.activeWindow, d);
+});

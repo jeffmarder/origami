@@ -643,9 +643,12 @@ export class Controller {
             if (before.geometry) {
                 w.frameGeometry = before.geometry;
             }
-            return;
+        } else {
+            this.restore(w, before);
         }
-        this.restore(w, before);
+        // Showing the next window of the stack raised its pair; the window that was
+        // taken out is the one the user is working with.
+        this.workspace.raiseWindow(w);
     }
 
     // In the window switcher only the top of a stack has an entry, when the setting for
