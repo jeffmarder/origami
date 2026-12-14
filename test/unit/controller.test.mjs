@@ -780,3 +780,97 @@ test("stopping stops watching every window", () => {
     c.stop();
     assert.equal(a.allLinked, 0);
 });
+
+// --- A pair in the window switcher ---------------------------------------------------
+
+function switching(config = { pairSwitcher: true, focus: false }) {
+    const ws = new FakeWorkspace();
+    const registry = { entries: {} };
+    const c = new Controller({ workspace: ws, maximizeArea: 2, config: makeConfig(config), registry });
+    c.start();
+    const a = ws.open("A", { x: 100, y: 100, width: 640, height: 480 });
+    const b = ws.open("B", { x: 600, y: 200, width: 640, height: 480 });
+    c.pairActive();
+    return { ws, c, a, b, registry };
+}
+
+test("the switcher layout can look up each member's partner and side", () => {
+    const { a, b, registry } = switching();
+    assert.equal(registry.entries[a.internalId].window, a);
+    assert.equal(registry.entries[a.internalId].partner, b);
+    assert.equal(registry.entries[a.internalId].first, true);
+    assert.equal(registry.entries[b.internalId].partner, a);
+    assert.equal(registry.entries[b.internalId].first, false);
+});
+
+test("a pair takes one switcher entry: the member used last", () => {
+    const { ws, a, b } = switching();
+    assert.deepEqual([a.skipSwitcher, b.skipSwitcher], [true, false], "B was active when paired");
+    ws.activate(a);
+    assert.deepEqual([a.skipSwitcher, b.skipSwitcher], [false, true]);
+    const other = ws.open("C");
+    assert.equal(other.skipSwitcher, false);
+    assert.deepEqual([a.skipSwitcher, b.skipSwitcher], [false, true], "an unrelated window changes nothing");
+});
+
+test("without the setting no window is hidden from the switcher", () => {
+    const { ws, c, a, b, registry } = switching({ pairSwitcher: false, focus: false });
+    ws.activate(a);
+    assert.deepEqual([a.skipSwitcher, b.skipSwitcher], [false, false]);
+    assert.deepEqual(registry.entries, {}, "and the layout draws them as two windows");
+    c.setConfig(makeConfig({ pairSwitcher: true, focus: false }));
+    assert.deepEqual([a.skipSwitcher, b.skipSwitcher], [false, true], "switching it on applies to existing pairs");
+    c.setConfig(makeConfig({ pairSwitcher: false, focus: false }));
+    assert.deepEqual([a.skipSwitcher, b.skipSwitcher], [false, false]);
+});
+
+test("a suspended pair is two switcher entries again", () => {
+    const { a, b, registry } = switching();
+    a.setMaximize(true, true);
+    assert.deepEqual([a.skipSwitcher, b.skipSwitcher], [false, false]);
+    assert.deepEqual(registry.entries, {});
+    a.setMaximize(false, false);
+    assert.deepEqual([a.skipSwitcher, b.skipSwitcher], [true, false]);
+    assert.equal(registry.entries[a.internalId].partner, b);
+});
+
+test("every way a pair ends gives both windows their switcher entry back", () => {
+    const endings = {
+        separate: ({ c }) => c.unpairActive(),
+        dissolveAll: ({ c }) => c.dissolveAll(),
+        dragOut: ({ b }) => b.userMove(300, 200),
+        nativeTile: ({ a }) => { a.tile = {}; a.tileChanged.emit(); },
+        stop: ({ c }) => c.stop(),
+        close: ({ ws, b }) => ws.close(b),
+    };
+    for (const [name, end] of Object.entries(endings)) {
+        const s = switching();
+        end(s);
+        assert.equal(s.a.skipSwitcher, false, name);
+        if (name !== "close") {
+            assert.equal(s.b.skipSwitcher, false, name);
+        }
+        assert.deepEqual(s.registry.entries, {}, name);
+    }
+});
+
+test("the switch shortcut moves the focus to the other member", () => {
+    const { ws, c, a, b } = switching();
+    assert.equal(ws.activeWindow, b);
+    assert.equal(c.switchInPair(), true);
+    assert.equal(ws.activeWindow, a);
+    assert.deepEqual([a.skipSwitcher, b.skipSwitcher], [false, true]);
+});
+
+test("the switch shortcut does nothing for an unpaired window", () => {
+    const { ws, c } = switching();
+    ws.open("C");
+    assert.equal(c.switchInPair(), false);
+});
+
+test("the layout is told whether to highlight both members", () => {
+    const { c, registry } = switching();
+    assert.equal(registry.highlight, true);
+    c.setConfig(makeConfig({ pairSwitcher: true, pairHighlight: false, focus: false }));
+    assert.equal(registry.highlight, false);
+});

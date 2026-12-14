@@ -25,19 +25,25 @@ one thing:
 - Opening another window over a pair does not change the pair.
 - Closing a member, or dragging it away, maximizes the one left behind. Un-maximizing
   that window returns it to where it was before the pair.
+- A member dragged away by its title bar gets back the size it had before the pair.
 - Sending a member to another virtual desktop or screen takes the other along.
 - When a panel appears or goes, or a screen is switched off, the pair is laid out again
   in the space that is left.
 - Tiling a member with KWin's own quick tiling releases the pair.
 
-Separating a pair puts both windows back where they were. The script never closes a
-window.
+Separating a pair puts both windows back as they were: maximized if Focus applies to
+them, at their earlier place otherwise. The script never closes a window.
+
+**A pair in Alt+Tab.** Optional. With the switcher layout in `switcher/` and the
+`pairSwitcher` setting, a pair takes one entry in the window switcher, drawn with both
+windows and both application icons. See "Pairs in the window switcher" below.
 
 ## Requirements
 
 - KDE Plasma 6 on Wayland. Developed and tested on KWin 6.7.6 only.
 - To run the tests: Node.js with the built-in test runner, `qml6`, `qdbus6`,
-  `kscreen-doctor`, and for the pointer tests Python 3 with PySide6 and `libei`.
+  `kscreen-doctor`, and for the pointer and switcher tests Python 3 with PySide6 and
+  `libei`. `tools/screenshot` also needs PyGObject.
 
 ## Install
 
@@ -50,6 +56,39 @@ qdbus6 org.kde.KWin /KWin reconfigure
 KWin keeps a list of installed scripts for a short while. In testing, a package
 installed while KWin was running was found between 10 and 20 seconds later, so if the
 script has not started, run the last command again after that.
+
+## Pairs in the window switcher
+
+Off by default. It needs two things: the switcher layout that comes with the script, and
+a setting that tells the script to hide one member of each pair from the switcher.
+
+```sh
+kpackagetool6 --type=KWin/WindowSwitcher -i switcher
+kwriteconfig6 --file kwinrc --group TabBox --key LayoutName origami
+kwriteconfig6 --file kwinrc --group Script-origami --key pairSwitcher true
+qdbus6 org.kde.KWin /KWin reconfigure
+```
+
+The layout can also be chosen in System Settings under Window Management, Task Switcher,
+where it is listed as "Origami". It is KWin's Thumbnail Grid with one change: an entry
+that stands for a pair shows both windows as they are on the screen, both icons and both
+titles.
+
+- The entry activates the member of the pair that was used last. The *Switch to the Other
+  Window of the Pair* shortcut moves between the two.
+- A pair that is set aside, because one member is maximized or full screen, is two
+  entries again.
+- Use the setting only together with this layout. Any other layout would show a pair as
+  one of its windows, with nothing to say the other is there.
+- The layout finds the script's record of pairs by a relative path, so both packages
+  have to be installed in the same place, as the commands in this file do.
+- While the pair's entry is selected, both members are shown by KWin's "show selected
+  window" highlight. If you have turned that highlight off in the Task Switcher
+  settings, set `pairHighlight` to `false` as well.
+- The pair's entry has no close button.
+
+To go back: set `pairSwitcher` to `false`, and choose another layout (KWin's default is
+`thumbnail_grid`).
 
 ## Turn it off
 
@@ -71,7 +110,13 @@ Remove it:
 
 ```sh
 kpackagetool6 --type=KWin/Script -r origami
+kpackagetool6 --type=KWin/WindowSwitcher -r origami    # if the switcher layout was installed
 ```
+
+Stopping the script puts every window back in the window switcher. With the script
+stopped, the Origami layout is a plain thumbnail grid. With the script's files removed
+the layout cannot load: Alt+Tab still switches windows, but no switcher is drawn until
+another layout is chosen.
 
 ## Update
 
@@ -82,12 +127,19 @@ kpackagetool6 --type=KWin/Script -u package
 then log out and back in. KWin keeps the script's code in memory: in testing, turning the
 script off and on again after an update still ran the old code.
 
+When working on the script, `tools/dev-reload` runs the code of the checkout in the
+running KWin without logging out, and `tools/dev-reload --stop` goes back to the
+installed copy. KWin keeps loaded code by file path, so the tool loads each time through
+a new symbolic link. Pairs are separated by a reload. The comment at the top of the tool
+says what it changes.
+
 ## Shortcuts
 
 | Action | Default | Name in the shortcut settings |
 |---|---|---|
 | Pair the active window with the one that was active before it | Meta+Alt+J | Origami: Pair Active Window with Previous Window |
 | Separate the active window's pair | Meta+Alt+U | Origami: Separate Active Window's Pair |
+| Go to the other window of the active window's pair | Meta+Alt+O | Origami: Switch to the Other Window of the Pair |
 | Separate every pair | Meta+Alt+Backspace | Origami: Dissolve All Arrangements |
 
 When pairing, the window that is further left stays on the left. The split starts at half
@@ -104,6 +156,8 @@ Settings are in `kwinrc`, group `[Script-origami]`. There is no settings page ye
 |---|---|---|
 | `focus` | `true` | Open ordinary application windows maximized |
 | `floatClasses` | see below | Window classes that open floating, separated by commas or spaces |
+| `pairSwitcher` | `false` | A pair takes one entry in the window switcher; for use with the Origami switcher layout |
+| `pairHighlight` | `true` | The Origami switcher layout highlights both members of a selected pair |
 
 Default float list: `dolphin, kcalc, systemsettings, spectacle, yakuake, krunner,
 plasmashell, polkit-kde-authentication-agent-1, xwaylandvideobridge`.
@@ -116,12 +170,15 @@ kwriteconfig6 --file kwinrc --group Script-origami --key floatClasses "dolphin, 
 qdbus6 org.kde.KWin /KWin reconfigure
 ```
 
-A change applies to windows opened afterwards.
+A change to `focus` or `floatClasses` applies to windows opened afterwards. A change to
+`pairSwitcher` applies at once.
 
 ## Known gaps
 
-- A window that was maximized before it was paired un-maximizes to its half of the pair,
-  not to its earlier floating size, after its partner has gone.
+- The script learns a window's floating size by seeing it being maximized. A window
+  that was already maximized when the script started has no known floating size: after
+  its partner has gone it un-maximizes to its half of the pair, and dragged out of a
+  pair it keeps the half's shape.
 - Only side-by-side pairs can be created; the code also handles one above the other, but
   nothing asks for it yet.
 - A pair holds two windows. Stacks (several windows sharing one place) are planned and
@@ -137,9 +194,14 @@ A change applies to windows opened afterwards.
 
 - `contents/code/model.mjs`: which windows are paired. No KWin, no pixels.
 - `contents/code/layout.mjs`: two rectangles from an area, a ratio and minimum sizes.
-- `contents/code/focus.mjs`: the float list.
+- `contents/code/focus.mjs`: the float list and the settings.
+- `contents/code/shared.mjs`: the record of pairs that the switcher layout reads.
 - `contents/code/controller.mjs`: connects the above to KWin's scripting API.
 - `contents/ui/main.qml`: shortcuts, settings, start and stop.
+
+`switcher/` is the window switcher layout, a separate package. KWin runs switcher layouts
+and scripts in one QML engine, so the layout and the script share `shared.mjs` as one
+object (`probes/15-pair-switcher`).
 
 The modules are ES modules that both KWin's QML engine and Node can import, so there is
 no build step. The QML engine does not accept every piece of syntax Node does (private
@@ -155,6 +217,7 @@ maximized does not return to its tile.
 ```sh
 npm test                    # unit tests, Node only
 npm run test:integration    # the script in a real KWin
+npm run test:switcher       # script and switcher layout installed as packages, Alt+Tab pressed
 ```
 
 The integration tests start a throwaway `kwin_wayland` that renders to a virtual
@@ -164,8 +227,10 @@ directories. It does not touch the desktop session it is started from.
 - `tools/sandbox -- command` runs a command against such a compositor. `--visible` shows
   it as a window, `--outputs N` gives it several screens.
 - `tools/probe script.js` runs a KWin script in it and prints what the script printed.
-- `tools/input` moves and clicks the pointer and presses keys in it, through KWin's emulated-input
-  interface.
+- `tools/input` moves and clicks the pointer and presses keys in it, through KWin's
+  emulated-input interface.
+- `tools/screenshot file.png` saves a picture of its screen. The switcher test does not
+  judge what the layout draws; a screenshot looked at by a person does.
 - `tools/testwindow.qml`, `tools/testdialog.qml` and `tools/testpanel.qml` are clients to
   test with: a plain window, a window with a modal dialog, and a stand-in for a panel.
 

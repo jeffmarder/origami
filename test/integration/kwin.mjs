@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 const dir = process.env.SANDBOX_DIR;
 const logFile = process.env.SANDBOX_KWIN_LOG;
 if (!dir || !logFile) {
-    throw new Error("run these tests with: npm run test:integration");
+    throw new Error("run these tests with: npm run test:integration (or test:switcher)");
 }
 
 export const settle = () => sleep(350);
@@ -45,7 +45,7 @@ export async function state() {
     const [line] = await evalInKWin(`
         const ws = workspace.stackingOrder.filter(w => w.normalWindow && w.pid !== -1);
         const out = { screens: workspace.screens.length, order: ws.map(w => w.caption).join(" < "), active: workspace.activeWindow ? workspace.activeWindow.caption : null };
-        for (const w of ws) out[w.caption] = { cls: w.resourceClass, geo: [w.x, w.y, w.width, w.height], max: w.maximizeMode, min: w.minimized, tiled: !!w.tile, output: w.output.name, desks: w.desktops.map(d => d.name).join(",") };
+        for (const w of ws) out[w.caption] = { cls: w.resourceClass, geo: [w.x, w.y, w.width, w.height], max: w.maximizeMode, min: w.minimized, skip: w.skipSwitcher, tiled: !!w.tile, output: w.output.name, desks: w.desktops.map(d => d.name).join(",") };
         print(JSON.stringify(out));`);
     return JSON.parse(line);
 }
@@ -63,11 +63,12 @@ export async function shortcut(name) {
     await settle();
 }
 
-// Drive the pointer; see tools/input for the actions.
-export async function pointer(...actions) {
+// Drive the pointer and the keyboard; see tools/input for the actions.
+export async function input(...actions) {
     execFileSync(join(root, "tools/input"), actions.map(String), { stdio: ["ignore", "ignore", "inherit"] });
     await settle();
 }
+export const pointer = input;
 
 const clients = new Map();
 

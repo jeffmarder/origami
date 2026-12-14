@@ -26,9 +26,15 @@ export function classMatches(list, windowClass) {
     return cls !== "" && list.some(entry => cls === entry || cls.endsWith("." + entry));
 }
 
-export function makeConfig({ focus = true, floatClasses = DEFAULT_FLOAT_CLASSES } = {}) {
+export function makeConfig({ focus = true, floatClasses = DEFAULT_FLOAT_CLASSES, pairSwitcher = false, pairHighlight = true } = {}) {
     return {
         focus: focus === true || focus === "true",
+        // One entry per pair in the window switcher. Only looks right with the switcher
+        // layout that comes with this script, so it is off unless asked for.
+        pairSwitcher: pairSwitcher === true || pairSwitcher === "true",
+        // The switcher layout highlights both members of a selected pair. For people
+        // who have turned off KWin's "show selected window".
+        pairHighlight: pairHighlight === true || pairHighlight === "true",
         floatClasses: typeof floatClasses === "string" ? parseClassList(floatClasses) : floatClasses.slice(),
     };
 }

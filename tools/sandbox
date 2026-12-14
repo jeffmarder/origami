@@ -9,6 +9,9 @@
 # session it is started from, and does not take over its org.kde.KWin name.
 # By default it renders to a virtual framebuffer (nothing appears on screen).
 # With --visible it opens as a window in the current Wayland session.
+# SANDBOX_KWIN_WRAP in the environment is put in front of the KWin command line, for
+# example "gdb -batch -ex run -ex bt --args" to get a backtrace of a crash in the log.
+#
 # --setup runs a shell command inside the sandbox before KWin starts, for example to
 # install a script package or write kwinrc.
 #
@@ -78,7 +81,7 @@ if [ -n "$SANDBOX_SETUP" ]; then
     sh -c "$SANDBOX_SETUP"
 fi
 # shellcheck disable=SC2086
-kwin_wayland $mode --width "$w" --height "$h" --output-count "$SANDBOX_OUTPUTS" \
+${SANDBOX_KWIN_WRAP:-} kwin_wayland $mode --width "$w" --height "$h" --output-count "$SANDBOX_OUTPUTS" \
     --socket wayland-sandbox --no-lockscreen >"$SANDBOX_KWIN_LOG" 2>&1 &
 kwin=$!
 trap 'kill $kwin 2>/dev/null; wait $kwin 2>/dev/null || true' EXIT

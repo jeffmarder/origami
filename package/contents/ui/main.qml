@@ -3,6 +3,7 @@ import QtQuick
 import org.kde.kwin
 import "../code/controller.mjs" as Origami
 import "../code/focus.mjs" as Focus
+import "../code/shared.mjs" as Shared
 
 Item {
     id: root
@@ -12,10 +13,15 @@ Item {
     // Settings live in kwinrc, group [Script-origami]:
     //   focus         true or false: open ordinary application windows maximized
     //   floatClasses  window classes to leave floating, separated by commas or spaces
+    //   pairSwitcher  true or false: a pair takes one entry in the window switcher; meant
+    //                 for the "Origami" switcher layout, which draws both members
+    //   pairHighlight true or false: that layout highlights both members of a selected pair
     function readConfig() {
         return Focus.makeConfig({
             focus: KWin.readConfig("focus", true),
             floatClasses: KWin.readConfig("floatClasses", Focus.DEFAULT_FLOAT_CLASSES.join(", ")),
+            pairSwitcher: KWin.readConfig("pairSwitcher", false),
+            pairHighlight: KWin.readConfig("pairHighlight", true),
         });
     }
 
@@ -26,6 +32,7 @@ Item {
             log: (...args) => console.log("origami:", ...args),
             config: readConfig(),
             defer: f => Qt.callLater(f),
+            registry: Shared.registry,
         });
         controller.start();
     }
@@ -49,6 +56,12 @@ Item {
         text: "Origami: Separate Active Window's Pair"
         sequence: "Meta+Alt+U"
         onActivated: root.controller.unpairActive()
+    }
+    ShortcutHandler {
+        name: "OrigamiSwitchInPair"
+        text: "Origami: Switch to the Other Window of the Pair"
+        sequence: "Meta+Alt+O"
+        onActivated: root.controller.switchInPair()
     }
     ShortcutHandler {
         name: "OrigamiDissolveAll"

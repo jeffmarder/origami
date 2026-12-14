@@ -1,0 +1,11 @@
+{
+    "KPackageStructure": "KWin/WindowSwitcher",
+    "KPlugin": {
+        "Description": "Thumbnail grid that shows an Origami pair as one entry",
+        "Icon": "preferences-system-windows-switcher-thumbnail-grid",
+        "Id": "origami",
+        "License": "GPL-2.0-or-later",
+        "Name": "Origami",
+        "Version": "0.1"
+    }
+}

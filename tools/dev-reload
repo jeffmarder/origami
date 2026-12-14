@@ -1,0 +1,67 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Run the working tree's script, and its switcher layout, in the running KWin without
+# logging out.
+#
+#   tools/dev-reload          load the code as it is now in this checkout
+#   tools/dev-reload --stop   go back to the installed script and layout
+#
+# KWin keeps QML and JavaScript it has loaded for as long as it runs, keyed by file
+# path: loading an edited file from the same path runs the old code. Loading it from a
+# path KWin has not seen runs the new code, and a new symbolic link to the same folder
+# counts as a new path. So each run makes a fresh link to package/ and loads from there.
+#
+# The switcher layout is cached the same way, so each run also writes a copy of it under
+# a new name that reads the pair record of the script just loaded, and selects it. That
+# is only done if an Origami layout is the selected one.
+#
+# Pairs are separated when the old script stops. Acts on the KWin of the session it is
+# run in. ORIGAMI_DEV_SOURCE names another checkout to load from.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+src=${ORIGAMI_DEV_SOURCE:-$root}
+data=${XDG_DATA_HOME:-$HOME/.local/share}
+dev=$data/origami-dev
+stamp=$(date +%s)-$$
+
+kwin() { qdbus6 org.kde.KWin "$@"; }
+layout=$(kreadconfig6 --file kwinrc --group TabBox --key LayoutName --default thumbnail_grid)
+
+kwin /Scripting org.kde.kwin.Scripting.unloadScript origami >/dev/null
+rm -rf "$dev" "$data"/kwin/tabbox/origami-dev-*
+
+if [ "${1:-}" = --stop ]; then
+    case $layout in origami-dev-*)
+        kwriteconfig6 --file kwinrc --group TabBox --key LayoutName origami ;;
+    esac
+    kwin /KWin org.kde.KWin.reconfigure
+    kwin /Scripting org.kde.kwin.Scripting.start
+    echo "dev-reload: stopped; the installed script runs again if it is enabled"
+    exit 0
+fi
+
+mkdir -p "$dev"
+ln -s "$src/package" "$dev/$stamp"
+id=$(kwin /Scripting org.kde.kwin.Scripting.loadDeclarativeScript "$dev/$stamp/contents/ui/main.qml" origami)
+kwin "/Scripting/Script$id" org.kde.kwin.Script.run
+echo "dev-reload: script loaded from $src/package"
+
+case $layout in origami | origami-dev-*)
+    target=$data/kwin/tabbox/origami-dev-$stamp
+    mkdir -p "$target/contents/ui"
+    sed "s|\"Id\": \"origami\"|\"Id\": \"origami-dev-$stamp\"|" "$src/switcher/metadata.json" >"$target/metadata.json"
+    sed "s|^import \".*/shared.mjs\" as Shared|import \"file://$dev/$stamp/contents/code/shared.mjs\" as Shared|" \
+        "$src/switcher/contents/ui/main.qml" >"$target/contents/ui/main.qml"
+    grep -q "^import \"file://$dev/$stamp/" "$target/contents/ui/main.qml" || {
+        echo "dev-reload: could not point the layout at the loaded script" >&2
+        exit 1
+    }
+    kwriteconfig6 --file kwinrc --group TabBox --key LayoutName "origami-dev-$stamp"
+    kwin /KWin org.kde.KWin.reconfigure
+    echo "dev-reload: switcher layout loaded as origami-dev-$stamp"
+    ;;
+*)
+    echo "dev-reload: switcher layout left alone (the selected layout is $layout)"
+    ;;
+esac

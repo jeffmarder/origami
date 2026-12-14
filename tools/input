@@ -10,6 +10,8 @@ Actions, executed in order:
     down | up         press or release the left button
     keydown CODE      press a key (Linux evdev code: 56 left Alt, 15 Tab, 42 left Shift)
     keyup CODE        release it
+    run COMMAND       run a shell command and wait for it, for example to take a
+                      screenshot while a key is held
     sleep SECONDS
 
 Example, dragging a window edge 200 px to the right:
@@ -18,6 +20,10 @@ Example, dragging a window edge 200 px to the right:
 Example, holding Alt and pressing Tab twice:
     tools/input keydown 56 keydown 15 keyup 15 keydown 15 keyup 15 sleep 1 keyup 56
 
+Keys still held when the actions run out are released before the tool leaves. KWin 6.7.6
+crashes in its emulated-input plugin when a client disconnects while holding a modifier
+key, so a key cannot stay held from one call of this tool to the next.
+
 KWin hands out an emulated-input connection (libei) over D-Bus on
 org.kde.KWin /org/kde/KWin/EIS/RemoteDesktop. That is the interface the desktop portal
 uses for remote control; here it is called directly, on the sandbox's private bus.
@@ -25,6 +31,7 @@ uses for remote control; here it is called directly, on the sandbox's private bu
 import ctypes
 import os
 import select
+import subprocess
 import sys
 import time
 
@@ -111,6 +118,7 @@ def main(actions):
     app = QCoreApplication(sys.argv[:1])
     ei, device, keyboard, _bus = connect()
     position = None
+    held = []
 
     def frame(of=None):
         ei_lib.ei_device_frame(of or device, ei_lib.ei_now(ei))
@@ -139,8 +147,16 @@ def main(actions):
             ei_lib.ei_device_button_button(device, BTN_LEFT, action == "down")
             frame()
         elif action in ("keydown", "keyup"):
-            ei_lib.ei_device_keyboard_key(keyboard, int(actions[i + 1]), action == "keydown")
+            key = int(actions[i + 1])
+            ei_lib.ei_device_keyboard_key(keyboard, key, action == "keydown")
             frame(keyboard)
+            if action == "keydown":
+                held.append(key)
+            elif key in held:
+                held.remove(key)
+            i += 1
+        elif action == "run":
+            subprocess.run(actions[i + 1], shell=True, check=False)
             i += 1
         elif action == "sleep":
             time.sleep(float(actions[i + 1]))
@@ -148,6 +164,9 @@ def main(actions):
         else:
             sys.exit(f"input: unknown action {action}")
         i += 1
+    for key in reversed(held):
+        ei_lib.ei_device_keyboard_key(keyboard, key, False)
+        frame(keyboard)
     time.sleep(0.1)
     ei_lib.ei_dispatch(ei)
     del app

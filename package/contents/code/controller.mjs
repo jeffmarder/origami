@@ -12,8 +12,12 @@ const MAXIMIZE_FULL = 3; // KWin::MaximizeFull
 export class Controller {
     // `config` is what makeConfig() returns. Without one, Focus is off.
     // `defer` runs a function once the compositor has finished what it is doing now.
-    constructor({ workspace, maximizeArea, log = () => {}, config = makeConfig({ focus: false }), defer = f => f() }) {
+    // `registry` is the object shared with the window switcher layout (shared.mjs).
+    constructor({ workspace, maximizeArea, log = () => {}, config = makeConfig({ focus: false }), defer = f => f(),
+        registry = { entries: {} } }) {
         this.config = config;
+        this.registry = registry;
+        this.registry.highlight = config.pairHighlight;
         this.defer = defer;
         this.workspace = workspace;
         this.maximizeArea = maximizeArea;
@@ -52,6 +56,9 @@ export class Controller {
     stop() {
         for (const pair of this.model.dissolveAll()) {
             this.unlink(pair);
+            for (const w of this.members(pair)) {
+                this.forget(w);
+            }
         }
         this.disconnect(this.globalLinks);
         for (const links of this.watched.values()) {
@@ -71,6 +78,10 @@ export class Controller {
     // Settings changed. Windows that are already open stay as they are.
     setConfig(config) {
         this.config = config;
+        this.registry.highlight = config.pairHighlight;
+        for (const pair of this.model.pairs) {
+            this.updateSwitcher(pair);
+        }
     }
 
     // --- actions -----------------------------------------------------------------
@@ -109,7 +120,9 @@ export class Controller {
             this.windows.set(id(w), w);
         }
         const pair = this.model.createPair(id(first), id(second));
+        pair.front = id(active);
         this.link(pair);
+        this.updateSwitcher(pair);
         this.log(`pair ${pair.id}: ${first.caption} | ${second.caption}`);
         if (this.apply(pair)) {
             this.raiseTogether(active);
@@ -126,6 +139,19 @@ export class Controller {
             return false;
         }
         this.dissolve(pair, { restore: true });
+        return true;
+    }
+
+    // Move the focus to the other member of the active window's pair. With one entry per
+    // pair in the window switcher, this is how the keyboard reaches the other member.
+    switchInPair() {
+        const active = this.workspace.activeWindow;
+        const partnerId = active && this.model.partnerOf(id(active));
+        if (!partnerId) {
+            this.log("switch: the active window is not paired");
+            return false;
+        }
+        this.workspace.activeWindow = this.windows.get(partnerId);
         return true;
     }
 
@@ -237,7 +263,31 @@ export class Controller {
         }
     }
 
+    // In the window switcher a pair takes one entry: the member used last. The other is
+    // hidden from the switcher. A suspended pair is two separate windows again.
+    updateSwitcher(pair) {
+        const asOne = this.config.pairSwitcher && !pair.suspended;
+        const [first, second] = this.members(pair);
+        if (asOne) {
+            this.registry.entries[id(first)] = { window: first, partner: second, first: true };
+            this.registry.entries[id(second)] = { window: second, partner: first, first: false };
+        } else {
+            delete this.registry.entries[id(first)];
+            delete this.registry.entries[id(second)];
+        }
+        for (const w of this.members(pair)) {
+            const hide = asOne && id(w) !== pair.front;
+            if (!w.deleted && w.skipSwitcher !== hide) {
+                w.skipSwitcher = hide;
+            }
+        }
+    }
+
     forget(w) {
+        if (!w.deleted && w.skipSwitcher) {
+            w.skipSwitcher = false;
+        }
+        delete this.registry.entries[id(w)];
         this.windows.delete(id(w));
         this.before.delete(id(w));
         this.interaction.delete(id(w));
@@ -325,6 +375,11 @@ export class Controller {
             return;
         }
         this.noteActivated(w);
+        const pair = this.model.pairOf(id(w));
+        if (pair && pair.front !== id(w)) {
+            pair.front = id(w);
+            this.updateSwitcher(pair);
+        }
         this.raiseTogether(w);
     }
 
@@ -431,6 +486,7 @@ export class Controller {
         }
         pair.suspended = suspended;
         this.log(`pair ${pair.id}: ${suspended ? "suspended" : "resumed"}`);
+        this.updateSwitcher(pair);
         if (!suspended && this.apply(pair, w)) {
             this.raiseTogether(w);
         }

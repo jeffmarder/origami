@@ -41,7 +41,7 @@ export class FakeWindow {
         }
         Object.assign(this, {
             normalWindow: true, transient: false, specialWindow: false, pid: 1000,
-            resourceClass: "org.example.app", maximizable: true,
+            resourceClass: "org.example.app", maximizable: true, skipSwitcher: false,
             moveable: true, resizeable: true, fullScreen: false, deleted: false,
             minimized: false, onAllDesktops: false, maximizeMode: 0, tile: null,
             move: false, resize: false, minSize: { width: 0, height: 0 },
@@ -175,7 +175,7 @@ export class FakeWorkspace {
         this.outputs = [this.output];
         this.currentDesktop = { name: "Desktop 1" };
         this.stackingOrder = []; // bottom first, as in KWin
-        this.activeWindow = null;
+        this.active = null;
         this.cursorPos = { x: 0, y: 0 };
         this.windowAdded = new FakeSignal();
         this.virtualScreenGeometryChanged = new FakeSignal();
@@ -264,8 +264,19 @@ export class FakeWorkspace {
     // KWin raises a window when it is activated (probe 03).
     activate(w) {
         this.stackingOrder = [...this.stackingOrder.filter(x => x !== w), w];
-        this.activeWindow = w;
+        this.active = w;
         this.windowActivated.emit(w);
+    }
+
+    get activeWindow() {
+        return this.active;
+    }
+
+    // As in KWin, a script activates a window by assigning it.
+    set activeWindow(w) {
+        if (w && w !== this.active) {
+            this.activate(w);
+        }
     }
 
     close(w) {
@@ -274,7 +285,7 @@ export class FakeWorkspace {
         this.windowRemoved.emit(w);
         if (this.activeWindow === w) {
             const next = this.stackingOrder.at(-1) ?? null;
-            this.activeWindow = next;
+            this.active = next;
             this.windowActivated.emit(next);
         }
     }
