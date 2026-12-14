@@ -190,7 +190,9 @@ Settings are in `kwinrc`, group `[Script-origami]`. There is no settings page ye
 | `pairChooser` | `true` | The pair shortcut opens the chooser, if the Origami Chooser effect is running |
 
 Default float list: `dolphin, kcalc, systemsettings, spectacle, yakuake, krunner,
-plasmashell, polkit-kde-authentication-agent-1, xwaylandvideobridge`.
+plasmashell, polkit-kde-authentication-agent-1, xwaylandvideobridge,
+org.freedesktop.impl.portal.desktop.kde` (the last is the file dialog Plasma shows for
+other applications).
 
 An entry matches a window class equal to it, or ending in a dot followed by it, so
 `dolphin` covers `org.kde.dolphin`. Matching ignores case.

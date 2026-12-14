@@ -14,6 +14,9 @@ export const DEFAULT_FLOAT_CLASSES = [
     "plasmashell",
     "polkit-kde-authentication-agent-1",
     "xwaylandvideobridge",
+    // The file dialog that Plasma shows for other applications. It is a window of its
+    // own, not marked as anyone's dialog, and it remembers being maximized.
+    "org.freedesktop.impl.portal.desktop.kde",
 ];
 
 // The list as the user writes it in the settings: separated by commas or whitespace.

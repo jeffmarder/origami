@@ -40,3 +40,7 @@ test("settings arrive as text or as values and come out normalised", () => {
     assert.deepEqual(makeConfig({ floatClasses: "" }).floatClasses, []);
     assert.notEqual(makeConfig().floatClasses, DEFAULT_FLOAT_CLASSES, "the default list is copied, not shared");
 });
+
+test("Plasma's file dialog for other applications is on the default float list", () => {
+    assert.ok(classMatches(makeConfig().floatClasses, "org.freedesktop.impl.portal.desktop.kde"));
+});
