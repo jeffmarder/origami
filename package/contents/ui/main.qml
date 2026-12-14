@@ -16,12 +16,14 @@ Item {
     //   pairSwitcher  true or false: a pair takes one entry in the window switcher; meant
     //                 for the "Origami" switcher layout, which draws both members
     //   pairHighlight true or false: that layout highlights both members of a selected pair
+    //   pairChooser   true or false: the pair shortcut opens the chooser, if its effect runs
     function readConfig() {
         return Focus.makeConfig({
             focus: KWin.readConfig("focus", true),
             floatClasses: KWin.readConfig("floatClasses", Focus.DEFAULT_FLOAT_CLASSES.join(", ")),
             pairSwitcher: KWin.readConfig("pairSwitcher", false),
             pairHighlight: KWin.readConfig("pairHighlight", true),
+            pairChooser: KWin.readConfig("pairChooser", true),
         });
     }
 
@@ -47,7 +49,7 @@ Item {
 
     ShortcutHandler {
         name: "OrigamiPair"
-        text: "Origami: Pair Active Window with Previous Window"
+        text: "Origami: Pair Active Window with Another"
         sequence: "Meta+Alt+J"
         onActivated: root.controller.pairActive()
     }

@@ -15,6 +15,9 @@
 # a new name that reads the pair record of the script just loaded, and selects it. That
 # is only done if an Origami layout is the selected one.
 #
+# The chooser effect likewise: if it is enabled, each run loads a copy of it under a new
+# name in place of the installed one.
+#
 # Pairs are separated when the old script stops. Acts on the KWin of the session it is
 # run in. ORIGAMI_DEV_SOURCE names another checkout to load from.
 set -eu
@@ -28,8 +31,13 @@ stamp=$(date +%s)-$$
 kwin() { qdbus6 org.kde.KWin "$@"; }
 layout=$(kreadconfig6 --file kwinrc --group TabBox --key LayoutName --default thumbnail_grid)
 
+chooser=$(kreadconfig6 --file kwinrc --group Plugins --key origamichooserEnabled --default false)
+
 kwin /Scripting org.kde.kwin.Scripting.unloadScript origami >/dev/null
-rm -rf "$dev" "$data"/kwin/tabbox/origami-dev-*
+for old in "$data"/kwin/effects/origamichooser-dev-*; do
+    [ -d "$old" ] && kwin /Effects org.kde.kwin.Effects.unloadEffect "$(basename "$old")"
+done
+rm -rf "$dev" "$data"/kwin/tabbox/origami-dev-* "$data"/kwin/effects/origamichooser-dev-*
 
 if [ "${1:-}" = --stop ]; then
     case $layout in origami-dev-*)
@@ -37,6 +45,9 @@ if [ "${1:-}" = --stop ]; then
     esac
     kwin /KWin org.kde.KWin.reconfigure
     kwin /Scripting org.kde.kwin.Scripting.start
+    if [ "$chooser" = true ]; then
+        kwin /Effects org.kde.kwin.Effects.loadEffect origamichooser >/dev/null
+    fi
     echo "dev-reload: stopped; the installed script runs again if it is enabled"
     exit 0
 fi
@@ -46,6 +57,23 @@ ln -s "$src/package" "$dev/$stamp"
 id=$(kwin /Scripting org.kde.kwin.Scripting.loadDeclarativeScript "$dev/$stamp/contents/ui/main.qml" origami)
 kwin "/Scripting/Script$id" org.kde.kwin.Script.run
 echo "dev-reload: script loaded from $src/package"
+
+if [ "$chooser" = true ]; then
+    name=origamichooser-dev-$stamp
+    target=$data/kwin/effects/$name
+    mkdir -p "$target/contents/ui"
+    sed "s|\"Id\": \"origamichooser\"|\"Id\": \"$name\"|" "$src/chooser/metadata.json" >"$target/metadata.json"
+    sed "s|^import \".*/shared.mjs\" as Shared|import \"file://$dev/$stamp/contents/code/shared.mjs\" as Shared|" \
+        "$src/chooser/contents/ui/main.qml" >"$target/contents/ui/main.qml"
+    kwin /Effects org.kde.kwin.Effects.unloadEffect origamichooser
+    if [ "$(kwin /Effects org.kde.kwin.Effects.loadEffect "$name")" = true ]; then
+        echo "dev-reload: chooser loaded as $name"
+    else
+        echo "dev-reload: KWin did not load the chooser copy $name" >&2
+    fi
+else
+    echo "dev-reload: chooser left alone (the Origami Chooser effect is not enabled)"
+fi
 
 case $layout in origami | origami-dev-*)
     target=$data/kwin/tabbox/origami-dev-$stamp

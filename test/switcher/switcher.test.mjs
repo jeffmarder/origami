@@ -103,9 +103,14 @@ test("a pair in the window switcher", async t => {
         await kwin.settle();
         assert.equal(starts(), before + 1);
         assert.match(layoutName(), /^origami-dev-/);
+        // The chooser too: the reloaded script opens the reloaded chooser.
+        await kwin.configure({ pairChooser: true });
         await kwin.activate("A");
         await kwin.activate("B");
         await kwin.shortcut("OrigamiPair");
+        assert.deepEqual((await kwin.state()).B.max, 0);
+        await kwin.input("keydown", 28, "keyup", 28); // Enter: the first candidate, A
+        await kwin.configure({ pairChooser: false });
         await kwin.activate("C");
         await altTab(2); // two entries: back at C
         const s = await kwin.state();

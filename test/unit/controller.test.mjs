@@ -920,3 +920,83 @@ test("a window that was maximized from the start ends in its half when paired", 
     assert.deepEqual(m.frameGeometry, RIGHT);
     assert.equal(c.model.pairs[0].suspended, false);
 });
+
+// --- Choosing the partner ------------------------------------------------------------
+
+function choosing(config = { focus: false }) {
+    const ws = new FakeWorkspace();
+    const shown = [];
+    const registry = { entries: {}, chooser: { show: request => shown.push(request) } };
+    const c = new Controller({ workspace: ws, maximizeArea: 2, config: makeConfig(config), registry });
+    c.start();
+    const a = ws.open("A", { x: 100, y: 100, width: 640, height: 480 });
+    const b = ws.open("B", { x: 300, y: 100, width: 640, height: 480 });
+    const d = ws.open("D", { x: 500, y: 100, width: 640, height: 480 });
+    return { ws, c, a, b, d, shown, registry };
+}
+
+test("with the chooser the pair shortcut asks, listing the most recently used first", () => {
+    const { c, a, b, d, shown } = choosing();
+    assert.equal(c.pairActive(), true);
+    assert.equal(c.model.pairs.length, 0, "nothing is paired until a window is picked");
+    assert.equal(shown.length, 1);
+    assert.equal(shown[0].active, d);
+    assert.deepEqual(shown[0].candidates, [b, a]);
+});
+
+test("picking a window pairs it with the window the chooser was opened for", () => {
+    const { ws, c, a, b, d, shown } = choosing();
+    c.pairActive();
+    ws.activate(b); // focus moved on while the chooser was open
+    assert.equal(shown[0].pick(a), true);
+    const [pair] = c.model.pairs;
+    assert.deepEqual([pair.a, pair.b].sort(), [a.internalId, d.internalId].sort());
+    assert.ok(!c.model.pairOf(b.internalId));
+});
+
+test("the chooser lists no dialogs, paired, minimized or other-desktop windows", () => {
+    const { ws, c, a, b, d, shown } = choosing();
+    const e = ws.open("E");
+    const f = ws.open("F");
+    c.pair(f, e);
+    b.minimized = true;
+    a.desktops = [{ name: "Desktop 2" }];
+    ws.open("Dialog", undefined, { transient: true });
+    const g = ws.open("G");
+    c.pairActive();
+    assert.deepEqual(shown[0].candidates, [d]);
+    assert.ok(g);
+});
+
+test("a pick that is no longer possible pairs nothing", () => {
+    const { ws, c, a, b, shown } = choosing();
+    c.pairActive();
+    ws.close(a);
+    assert.equal(shown[0].pick(a), false);
+    assert.equal(c.model.pairs.length, 0);
+    c.pairActive();
+    shown[1].pick(b);
+    assert.equal(c.model.pairs.length, 1);
+    assert.equal(shown[1].pick(b), false, "picking twice does not pair twice");
+});
+
+test("with no window to pair with the chooser does not open", () => {
+    const ws = new FakeWorkspace();
+    const shown = [];
+    const c = new Controller({ workspace: ws, maximizeArea: 2, registry: { entries: {}, chooser: { show: r => shown.push(r) } } });
+    c.start();
+    ws.open("A");
+    assert.equal(c.pairActive(), false);
+    assert.equal(shown.length, 0);
+});
+
+test("with the setting off, or without the effect, the previous window is the partner", () => {
+    const off = choosing({ focus: false, pairChooser: false });
+    assert.equal(off.c.pairActive(), true);
+    assert.equal(off.shown.length, 0);
+    assert.equal(off.c.model.pairs.length, 1);
+    const none = choosing();
+    none.registry.chooser = null;
+    assert.equal(none.c.pairActive(), true);
+    assert.equal(none.c.model.pairs.length, 1);
+});

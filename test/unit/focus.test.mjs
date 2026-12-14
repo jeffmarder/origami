@@ -32,9 +32,9 @@ test("the default list covers the agreed applications by their real ids", () => 
 });
 
 test("settings arrive as text or as values and come out normalised", () => {
-    assert.deepEqual(makeConfig(), { focus: true, pairSwitcher: false, pairHighlight: true, floatClasses: DEFAULT_FLOAT_CLASSES });
-    assert.deepEqual(makeConfig({ focus: "false", floatClasses: "Kate, qml", pairSwitcher: "true", pairHighlight: "false" }),
-        { focus: false, pairSwitcher: true, pairHighlight: false, floatClasses: ["kate", "qml"] });
+    assert.deepEqual(makeConfig(), { focus: true, pairSwitcher: false, pairHighlight: true, pairChooser: true, floatClasses: DEFAULT_FLOAT_CLASSES });
+    assert.deepEqual(makeConfig({ focus: "false", floatClasses: "Kate, qml", pairSwitcher: "true", pairHighlight: "false", pairChooser: "false" }),
+        { focus: false, pairSwitcher: true, pairHighlight: false, pairChooser: false, floatClasses: ["kate", "qml"] });
     assert.equal(makeConfig({ focus: "true" }).focus, true);
     assert.equal(makeConfig({ focus: false }).focus, false);
     assert.deepEqual(makeConfig({ floatClasses: "" }).floatClasses, []);

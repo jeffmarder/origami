@@ -5,6 +5,6 @@
     "scripts": {
         "test": "node --test test/unit/",
         "test:integration": "tools/sandbox --outputs 2 -- node --test --test-concurrency=1 test/integration/",
-        "test:switcher": "tools/sandbox --setup test/switcher/setup.sh -- node --test test/switcher/"
+        "test:switcher": "tools/sandbox --setup test/switcher/setup.sh -- node --test --test-concurrency=1 test/switcher/"
     }
 }

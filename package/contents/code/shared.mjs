@@ -7,4 +7,5 @@
 // the left or top member }. A window has an entry only while its pair is shown as one entry in the
 // switcher: the pairSwitcher setting is on and the pair is not suspended.
 // highlight: whether the layout asks KWin to highlight both members of a selected pair.
-export const registry = { entries: {}, highlight: true };
+// chooser: set by the chooser effect while it runs: { show({ active, candidates, pick }) }.
+export const registry = { entries: {}, highlight: true, chooser: null };

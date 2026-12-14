@@ -89,19 +89,42 @@ export class Controller {
 
     // --- actions -----------------------------------------------------------------
 
-    // Pair the active window with the eligible window that was active before it.
+    // The windows `active` could be paired with, the most recently used first.
+    candidatesFor(active) {
+        return this.history.filter(w => w !== active && this.eligible(w)
+            && !this.model.pairOf(id(w)) && !w.minimized
+            && w.output === active.output && sharesDesktop(w, active));
+    }
+
+    // Pair the active window. If the chooser is there (the Origami Chooser effect, which
+    // registers itself in the shared record) the user picks the partner; without it the
+    // partner is the window that was active before.
     pairActive() {
-        const ws = this.workspace;
-        const active = ws.activeWindow;
+        const active = this.workspace.activeWindow;
         if (!active || !this.eligible(active) || this.model.pairOf(id(active))) {
             this.log("pair: the active window cannot be paired");
             return false;
         }
-        const other = this.history.find(w => w !== active && this.eligible(w)
-            && !this.model.pairOf(id(w)) && !w.minimized
-            && w.output === active.output && sharesDesktop(w, active));
-        if (!other) {
+        const candidates = this.candidatesFor(active);
+        if (!candidates.length) {
             this.log("pair: no second window to pair with");
+            return false;
+        }
+        const chooser = this.config.pairChooser ? this.registry.chooser : null;
+        if (!chooser) {
+            return this.pair(active, candidates[0]);
+        }
+        chooser.show({ active, candidates, pick: other => this.pair(active, other) });
+        return true;
+    }
+
+    // Pair two windows. Checked again here: with the chooser, time has passed since the
+    // candidates were listed.
+    pair(active, other) {
+        const ws = this.workspace;
+        if (active.deleted || !this.eligible(active) || this.model.pairOf(id(active))
+            || !this.candidatesFor(active).includes(other)) {
+            this.log("pair: these two windows can no longer be paired");
             return false;
         }
         // Whichever is further left stays left; on a tie the earlier window goes left.

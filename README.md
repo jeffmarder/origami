@@ -16,7 +16,9 @@ day to day.
 fixed-size windows are left alone, and so is any window that was already open when the
 script started.
 
-**Pair.** Two windows can be paired side by side with a shortcut. A pair then behaves as
+**Pair.** Two windows can be paired side by side with a shortcut. With the chooser
+installed the shortcut shows the windows the active one can be paired with and you pick
+one; without it the partner is the window that was active before. A pair then behaves as
 one thing:
 
 - Activating one member brings the other up with it.
@@ -58,6 +60,30 @@ qdbus6 org.kde.KWin /KWin reconfigure
 KWin keeps a list of installed scripts for a short while. In testing, a package
 installed while KWin was running was found between 10 and 20 seconds later, so if the
 script has not started, run the last command again after that.
+
+## Choosing the window to pair with
+
+Optional. The chooser is a KWin effect, because KWin gives key presses to an effect and
+not to a script's own windows.
+
+```sh
+kpackagetool6 --type=KWin/Effect -i chooser
+kwriteconfig6 --file kwinrc --group Plugins --key origamichooserEnabled true
+qdbus6 org.kde.KWin /KWin reconfigure
+```
+
+It can also be turned on in System Settings under Window Management, Desktop Effects,
+as "Origami Chooser". With it running, the pair shortcut opens a full-screen list of
+windows, the most recently used first: arrow keys or Tab to move, Enter or a click to
+pair, Escape or a click beside the list to cancel.
+
+- Listed are ordinary windows on the same screen and virtual desktop as the active
+  window that are not minimized and not in a pair already.
+- If there is no such window the chooser does not open.
+- Set `pairChooser` to `false` to keep the effect installed and have the shortcut pair
+  with the previously active window again.
+- Like the switcher layout, the chooser finds the script by a relative path, so both
+  have to be installed in the same place.
 
 ## Pairs in the window switcher
 
@@ -113,6 +139,7 @@ Remove it:
 ```sh
 kpackagetool6 --type=KWin/Script -r origami
 kpackagetool6 --type=KWin/WindowSwitcher -r origami    # if the switcher layout was installed
+kpackagetool6 --type=KWin/Effect -r origamichooser     # if the chooser was installed
 ```
 
 Stopping the script puts every window back in the window switcher. With the script
@@ -139,7 +166,7 @@ says what it changes.
 
 | Action | Default | Name in the shortcut settings |
 |---|---|---|
-| Pair the active window with the one that was active before it | Meta+Alt+J | Origami: Pair Active Window with Previous Window |
+| Pair the active window with another | Meta+Alt+J | Origami: Pair Active Window with Another |
 | Separate the active window's pair | Meta+Alt+U | Origami: Separate Active Window's Pair |
 | Go to the other window of the active window's pair | Meta+Alt+O | Origami: Switch to the Other Window of the Pair |
 | Separate every pair | Meta+Alt+Backspace | Origami: Dissolve All Arrangements |
@@ -160,6 +187,7 @@ Settings are in `kwinrc`, group `[Script-origami]`. There is no settings page ye
 | `floatClasses` | see below | Window classes that open floating, separated by commas or spaces |
 | `pairSwitcher` | `false` | A pair takes one entry in the window switcher; for use with the Origami switcher layout |
 | `pairHighlight` | `true` | The Origami switcher layout highlights both members of a selected pair |
+| `pairChooser` | `true` | The pair shortcut opens the chooser, if the Origami Chooser effect is running |
 
 Default float list: `dolphin, kcalc, systemsettings, spectacle, yakuake, krunner,
 plasmashell, polkit-kde-authentication-agent-1, xwaylandvideobridge`.
@@ -201,9 +229,10 @@ A change to `focus` or `floatClasses` applies to windows opened afterwards. A ch
 - `contents/code/controller.mjs`: connects the above to KWin's scripting API.
 - `contents/ui/main.qml`: shortcuts, settings, start and stop.
 
-`switcher/` is the window switcher layout, a separate package. KWin runs switcher layouts
-and scripts in one QML engine, so the layout and the script share `shared.mjs` as one
-object (`probes/15-pair-switcher`).
+`switcher/` is the window switcher layout and `chooser/` the chooser effect, each a
+separate package. KWin runs switcher layouts, QML effects and scripts in one QML engine,
+so all three share `shared.mjs` as one object (`probes/15-pair-switcher`,
+`probes/16-chooser`).
 
 The modules are ES modules that both KWin's QML engine and Node can import, so there is
 no build step. The QML engine does not accept every piece of syntax Node does (private
@@ -219,7 +248,7 @@ maximized does not return to its tile.
 ```sh
 npm test                    # unit tests, Node only
 npm run test:integration    # the script in a real KWin
-npm run test:switcher       # script and switcher layout installed as packages, Alt+Tab pressed
+npm run test:switcher       # all three packages installed; Alt+Tab and the chooser driven by keys
 ```
 
 The integration tests start a throwaway `kwin_wayland` that renders to a virtual

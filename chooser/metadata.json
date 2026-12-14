@@ -1,0 +1,14 @@
+{
+    "KPackageStructure": "KWin/Effect",
+    "KPlugin": {
+        "Category": "Window Management",
+        "Description": "Lets you pick the window to pair with the active one. Opened by the Origami script.",
+        "EnabledByDefault": false,
+        "Icon": "preferences-system-windows-effect-presentwindows",
+        "Id": "origamichooser",
+        "License": "GPL-2.0-or-later",
+        "Name": "Origami Chooser",
+        "Version": "0.1"
+    },
+    "X-Plasma-API": "declarativescript"
+}

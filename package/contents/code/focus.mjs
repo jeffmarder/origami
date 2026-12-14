@@ -26,7 +26,8 @@ export function classMatches(list, windowClass) {
     return cls !== "" && list.some(entry => cls === entry || cls.endsWith("." + entry));
 }
 
-export function makeConfig({ focus = true, floatClasses = DEFAULT_FLOAT_CLASSES, pairSwitcher = false, pairHighlight = true } = {}) {
+export function makeConfig({ focus = true, floatClasses = DEFAULT_FLOAT_CLASSES, pairSwitcher = false, pairHighlight = true,
+    pairChooser = true } = {}) {
     return {
         focus: focus === true || focus === "true",
         // One entry per pair in the window switcher. Only looks right with the switcher
@@ -35,6 +36,9 @@ export function makeConfig({ focus = true, floatClasses = DEFAULT_FLOAT_CLASSES,
         // The switcher layout highlights both members of a selected pair. For people
         // who have turned off KWin's "show selected window".
         pairHighlight: pairHighlight === true || pairHighlight === "true",
+        // The pair shortcut opens the chooser, if the chooser effect is running. Off:
+        // it pairs with the window that was active before, as it does without the effect.
+        pairChooser: pairChooser === true || pairChooser === "true",
         floatClasses: typeof floatClasses === "string" ? parseClassList(floatClasses) : floatClasses.slice(),
     };
 }
