@@ -476,12 +476,16 @@ export class Controller {
 
     // Maximizing or fullscreening a member suspends the pair; restoring resumes it.
     onPresentationChanged(w) {
-        if (w.maximizeMode === 0) {
-            this.unmaximizing.delete(id(w));
-        }
+        const unmaximizedByScript = w.maximizeMode === 0 && this.unmaximizing.delete(id(w));
         const pair = this.model.pairOf(id(w));
         if (!pair) {
             return;
+        }
+        if (unmaximizedByScript && !pair.suspended) {
+            // The un-maximize asked for when pairing has now happened. An application
+            // that was maximized from the start has no earlier size to return to and
+            // picks one itself, in place of the half it was given (seen with Firefox).
+            this.relayout(pair, w);
         }
         const suspended = this.members(pair).some(m =>
             (m.maximizeMode !== 0 && !this.unmaximizing.has(id(m))) || m.fullScreen);

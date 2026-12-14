@@ -115,6 +115,11 @@ export class FakeWindow {
         if (full) {
             this.restoreGeometry = { ...this.geometry };
             this.geometry = { ...this.workspace.area };
+        } else if (this.ownSize) {
+            // An application that was maximized from the start: un-maximized, it keeps
+            // the position it was given last and takes a size of its own choosing.
+            this.geometry = { x: this.geometry.x, y: this.geometry.y, width: this.ownSize.width, height: this.ownSize.height };
+            this.frameGeometryChanged.emit();
         } else {
             this.geometry = this.restoreGeometry;
         }

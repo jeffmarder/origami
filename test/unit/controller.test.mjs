@@ -904,3 +904,19 @@ test("a member that will not stay in its place is left after three tries", () =>
     b.selfResize(1900, 1000);
     assert.deepEqual(b.frameGeometry, RIGHT);
 });
+
+test("a window that was maximized from the start ends in its half when paired", () => {
+    const ws = new FakeWorkspace();
+    ws.deferred = [];
+    const c = new Controller({ workspace: ws, maximizeArea: 2 });
+    c.start();
+    const a = ws.open("A", { x: 100, y: 100, width: 640, height: 480 });
+    const m = ws.open("M", { x: 0, y: 0, width: 1920, height: 1080 });
+    m.maximizeMode = 3;
+    m.ownSize = { width: 1332, height: 1024 };
+    c.pairActive();
+    ws.flush(); // the un-maximize happens now, and M takes its own size
+    assert.deepEqual(a.frameGeometry, LEFT);
+    assert.deepEqual(m.frameGeometry, RIGHT);
+    assert.equal(c.model.pairs[0].suspended, false);
+});
