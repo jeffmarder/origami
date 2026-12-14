@@ -16,7 +16,7 @@ import "../../../../scripts/origami/contents/code/shared.mjs" as Shared
 KWin.SceneEffect {
     id: effect
 
-    // { active, candidates, pick } from the script while the chooser is open.
+    // { active, candidates, verb, pick } from the script while the chooser is open.
     property var request: null
     property int current: 0
     readonly property var candidates: request ? request.candidates : []
@@ -148,7 +148,7 @@ KWin.SceneEffect {
                 Layout.maximumWidth: view.width * 0.9
                 elide: Text.ElideRight
                 textFormat: Text.PlainText
-                text: effect.request ? "Pair “" + effect.request.active.caption + "” with" : ""
+                text: effect.request ? (effect.request.verb || "Pair") + " “" + effect.request.active.caption + "” with" : ""
             }
 
             GridView {
@@ -227,7 +227,7 @@ KWin.SceneEffect {
             PlasmaComponents3.Label {
                 Layout.alignment: Qt.AlignHCenter
                 opacity: 0.7
-                text: "Arrow keys to move, Enter to pair, Escape to cancel"
+                text: "Arrow keys to move, Enter to choose, Escape to cancel"
             }
         }
     }

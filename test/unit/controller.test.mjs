@@ -776,7 +776,7 @@ test("stopping stops watching every window", () => {
     const { ws, c } = focused();
     const a = ws.open("A");
     ws.open("B");
-    assert.equal(a.allLinked, 1);
+    assert.equal(a.allLinked, 3);
     c.stop();
     assert.equal(a.allLinked, 0);
 });
@@ -999,4 +999,308 @@ test("with the setting off, or without the effect, the previous window is the pa
     none.registry.chooser = null;
     assert.equal(none.c.pairActive(), true);
     assert.equal(none.c.model.pairs.length, 1);
+});
+
+// --- Stacks ----------------------------------------------------------------------------
+
+const sid = w => String(w.internalId);
+// The right half without the strip of tabs above it.
+const BODY = { x: 960, y: 30, width: 960, height: 1050 };
+const RIGHT_STRIP = { x: 960, y: 0, width: 960, height: 30 };
+
+// A | B paired, then C opened floating and stacked onto B's half (no chooser in tests:
+// the place is that of the window active before, which is B).
+function stackedInPair() {
+    const s = paired();
+    s.cGeometry = { x: 300, y: 300, width: 500, height: 400 };
+    s.d = s.ws.open("C", s.cGeometry);
+    assert.equal(s.c.stackActive(), true);
+    return s;
+}
+
+test("stacking onto a half of a pair gives the window that half and shows it", () => {
+    const { ws, c, a, b, d } = stackedInPair();
+    assert.deepEqual(d.frameGeometry, BODY);
+    assert.deepEqual(b.frameGeometry, BODY, "the member underneath keeps the place");
+    assert.deepEqual(a.frameGeometry, LEFT);
+    assert.equal(c.model.pairs.length, 1);
+    assert.equal(c.model.partnerOf(sid(a)), sid(d));
+    assert.equal(ws.activeWindow, d);
+});
+
+test("a window in a pair or a stack cannot be stacked again", () => {
+    const { ws, c, a, d } = stackedInPair();
+    assert.equal(c.stackActive(), false);
+    ws.activate(a);
+    assert.equal(c.stackActive(), false);
+    assert.deepEqual(d.frameGeometry, BODY);
+});
+
+test("activating a member underneath makes it the one in the pair", () => {
+    const { ws, c, a, b, d } = stackedInPair();
+    ws.activate(b);
+    assert.equal(c.model.partnerOf(sid(a)), sid(b));
+    assert.deepEqual(b.frameGeometry, BODY);
+    assert.deepEqual(d.frameGeometry, BODY);
+    assert.equal(ws.stackingOrder.at(-1), b);
+    assert.equal(ws.stackingOrder.at(-2), a, "the partner is raised with it");
+});
+
+test("resizing the pair resizes every window of the stack", () => {
+    const { ws, a, b, d } = stackedInPair();
+    a.userResize({ x: 0, y: 0, width: 700, height: 1080 });
+    const right = { x: 700, y: 30, width: 1220, height: 1050 };
+    assert.deepEqual(d.frameGeometry, right);
+    assert.deepEqual(b.frameGeometry, right);
+    ws.activate(d);
+    d.userResize({ x: 800, y: 30, width: 1120, height: 1050 });
+    assert.deepEqual(a.frameGeometry, { x: 0, y: 0, width: 800, height: 1080 });
+    assert.deepEqual(b.frameGeometry, { x: 800, y: 30, width: 1120, height: 1050 });
+});
+
+test("closing the showing member shows the next one and keeps the pair", () => {
+    const { ws, c, a, b, d } = stackedInPair();
+    ws.close(d);
+    assert.equal(c.model.pairs.length, 1);
+    assert.equal(c.model.partnerOf(sid(a)), sid(b));
+    assert.equal(c.model.stacks.length, 0, "a stack of one is no stack");
+    assert.equal(ws.activeWindow, b);
+    assert.deepEqual(b.frameGeometry, RIGHT, "on its own again it has the whole half");
+    assert.deepEqual(a.frameGeometry, LEFT);
+    assert.equal(d.allLinked, 0);
+});
+
+test("closing a member underneath changes nothing that shows", () => {
+    const { ws, c, a, b, d } = stackedInPair();
+    ws.close(b);
+    assert.equal(c.model.partnerOf(sid(a)), sid(d));
+    assert.equal(c.model.stacks.length, 0);
+    assert.deepEqual(d.frameGeometry, RIGHT);
+    assert.equal(ws.activeWindow, d);
+});
+
+test("closing the other half leaves the stack with the whole area", () => {
+    const { ws, c, a, b, d } = stackedInPair();
+    ws.close(a);
+    assert.equal(c.model.pairs.length, 0);
+    assert.equal(c.model.stacks.length, 1);
+    assert.equal(d.maximizeMode, 3);
+    assert.equal(b.maximizeMode, 3, "the member underneath follows");
+});
+
+test("taking a window out of a stack puts it back where it was", () => {
+    const { ws, c, a, b, d, cGeometry } = stackedInPair();
+    assert.equal(c.unpairActive(), true);
+    assert.deepEqual(d.frameGeometry, cGeometry);
+    assert.equal(c.model.pairs.length, 1, "the pair stays");
+    assert.equal(c.model.partnerOf(sid(a)), sid(b));
+    assert.deepEqual(b.frameGeometry, RIGHT);
+    assert.equal(d.linked, 0);
+    assert.equal(c.unpairActive(), false, "C is in nothing now");
+});
+
+test("dragging a window out of a stacked half takes it out of the stack only", () => {
+    const { c, a, b, d, cGeometry } = stackedInPair();
+    d.userMove(1000, 300);
+    assert.equal(c.model.pairs.length, 1);
+    assert.equal(c.model.partnerOf(sid(a)), sid(b));
+    assert.equal(d.frameGeometry.width, cGeometry.width);
+    assert.equal(d.frameGeometry.height, cGeometry.height);
+    assert.deepEqual(b.frameGeometry, RIGHT);
+    assert.deepEqual(a.frameGeometry, LEFT);
+});
+
+test("next and previous go through the stack and wrap around", () => {
+    const { ws, c, b, d } = stackedInPair();
+    const e = ws.open("E");
+    ws.activate(d);
+    c.stackOnto(e, d);
+    assert.equal(ws.activeWindow, d, "stacking by itself does not change the focus");
+    ws.activate(e);
+    assert.equal(c.cycleStack(1), true);
+    assert.equal(ws.activeWindow, b);
+    c.cycleStack(-1);
+    assert.equal(ws.activeWindow, e);
+    c.cycleStack(-1);
+    assert.equal(ws.activeWindow, d);
+    assert.deepEqual(d.frameGeometry, BODY);
+});
+
+test("separating the pair leaves the stack together where its top goes", () => {
+    const { ws, c, a, b, d } = stackedInPair();
+    ws.activate(a);
+    c.unpairActive();
+    assert.equal(c.model.pairs.length, 0);
+    assert.equal(c.model.stacks.length, 1);
+    assert.deepEqual(a.frameGeometry, { x: 100, y: 100, width: 640, height: 480 });
+    assert.deepEqual(d.frameGeometry, b.frameGeometry);
+});
+
+test("two free windows stack in the place of the one stacked onto", () => {
+    const { ws, c } = setup();
+    const a = ws.open("A", { x: 100, y: 100, width: 640, height: 480 });
+    const b = ws.open("B", { x: 600, y: 200, width: 500, height: 300 });
+    assert.equal(c.stackActive(), true);
+    assert.deepEqual(b.frameGeometry, { x: 100, y: 100, width: 640, height: 480 });
+    a.userMove(400, 50);
+    ws.activate(b);
+    assert.deepEqual(b.frameGeometry, a.frameGeometry, "a floating stack moves as one");
+    b.setMaximize(true, true);
+    assert.equal(a.maximizeMode, 3, "and is maximized as one");
+    b.setMaximize(false, false);
+    assert.equal(a.maximizeMode, 0);
+});
+
+test("a stack can be paired as a whole", () => {
+    const { ws, c } = setup();
+    const a = ws.open("A", { x: 100, y: 100, width: 640, height: 480 });
+    const b = ws.open("B", { x: 150, y: 100, width: 640, height: 480 });
+    c.stackActive();
+    const e = ws.open("E", { x: 900, y: 0, width: 300, height: 300 });
+    assert.equal(c.pairActive(), true);
+    const leftBody = { x: 0, y: 30, width: 960, height: 1050 };
+    assert.deepEqual(b.frameGeometry, leftBody);
+    assert.deepEqual(a.frameGeometry, leftBody);
+    assert.deepEqual(e.frameGeometry, RIGHT);
+});
+
+test("maximizing the showing member sets the pair aside; restoring brings it back", () => {
+    const { c, a, b, d } = stackedInPair();
+    d.setMaximize(true, true);
+    assert.equal(c.model.pairs[0].suspended, true);
+    assert.deepEqual(b.frameGeometry, BODY, "the one underneath keeps the half");
+    d.setMaximize(false, false);
+    assert.equal(c.model.pairs[0].suspended, false);
+    assert.deepEqual(d.frameGeometry, BODY);
+    assert.deepEqual(a.frameGeometry, LEFT);
+});
+
+test("dissolve all takes stacks apart too", () => {
+    const { c, a, b, d, cGeometry } = stackedInPair();
+    c.dissolveAll();
+    assert.equal(c.model.pairs.length + c.model.stacks.length, 0);
+    assert.deepEqual(d.frameGeometry, cGeometry);
+    assert.deepEqual(b.frameGeometry, { x: 600, y: 200, width: 640, height: 480 });
+    assert.equal(a.linked + b.linked + d.linked, 0);
+});
+
+test("stopping the script lets go of stacked windows", () => {
+    const { c, a, b, d } = stackedInPair();
+    c.stop();
+    assert.equal(a.allLinked + b.allLinked + d.allLinked, 0);
+});
+
+test("with one switcher entry per arrangement, only the showing member of a stack is listed", () => {
+    const ws = new FakeWorkspace();
+    const registry = { entries: {}, highlight: true, chooser: null };
+    const c = new Controller({ workspace: ws, maximizeArea: 2, registry, config: makeConfig({ focus: false, pairSwitcher: true, pairChooser: false }) });
+    c.start();
+    const a = ws.open("A", { x: 100, y: 100, width: 640, height: 480 });
+    const b = ws.open("B", { x: 600, y: 200, width: 640, height: 480 });
+    c.pairActive();
+    const d = ws.open("C");
+    c.stackActive();
+    assert.deepEqual([a.skipSwitcher, b.skipSwitcher, d.skipSwitcher], [true, true, false]);
+    assert.equal(registry.entries[sid(d)].partner, a);
+    assert.equal(registry.entries[sid(b)], undefined);
+    ws.activate(b);
+    assert.deepEqual([a.skipSwitcher, b.skipSwitcher, d.skipSwitcher], [true, false, true]);
+    c.unpairActive();
+    assert.deepEqual([a.skipSwitcher, b.skipSwitcher, d.skipSwitcher], [true, false, false]);
+});
+
+// --- Strips of tabs --------------------------------------------------------------------
+
+function strips(c) {
+    return c.registry.strips.map(s => ({ x: s.x, y: s.y, width: s.width, height: s.height, tabs: s.tabs.map(t => t.window.caption + (t.top ? "*" : "")).join(" ") }));
+}
+
+test("a stack in a pair has a strip of tabs along the top of its half", () => {
+    const { c } = stackedInPair();
+    assert.deepEqual(strips(c), [{ ...RIGHT_STRIP, tabs: "B C*" }]);
+});
+
+test("picking a tab shows that window; closing a tab closes it", () => {
+    const { ws, c, b, d } = stackedInPair();
+    c.activateMember(sid(b));
+    assert.equal(ws.activeWindow, b);
+    assert.deepEqual(strips(c), [{ ...RIGHT_STRIP, tabs: "B* C" }]);
+    c.closeMember(sid(d));
+    assert.equal(d.deleted, true);
+    assert.deepEqual(strips(c), [], "one window is no stack and has no tabs");
+});
+
+test("a strip is taken away while a window covers its place, and comes back", () => {
+    const { ws, c, a } = stackedInPair();
+    const over = ws.open("over", { x: 1000, y: 10, width: 300, height: 300 });
+    assert.deepEqual(strips(c), []);
+    over.frameGeometry = { x: 1000, y: 200, width: 300, height: 300 };
+    assert.equal(strips(c).length, 1, "moved off the strip");
+    over.frameGeometry = { x: 1000, y: 10, width: 300, height: 300 };
+    assert.deepEqual(strips(c), []);
+    over.minimized = true;
+    over.minimizedChanged.emit();
+    assert.equal(strips(c).length, 1);
+    over.minimized = false;
+    over.minimizedChanged.emit();
+    ws.activate(a);
+    assert.equal(strips(c).length, 1, "the pair is in front again");
+    ws.close(over);
+    assert.equal(strips(c).length, 1);
+});
+
+test("no strip on another desktop, while maximized, or while the split is dragged", () => {
+    const { ws, c, a, d } = stackedInPair();
+    const one = ws.currentDesktop;
+    ws.currentDesktop = { name: "Desktop 2" };
+    ws.currentDesktopChanged.emit();
+    assert.deepEqual(strips(c), []);
+    ws.currentDesktop = one;
+    ws.currentDesktopChanged.emit();
+    assert.equal(strips(c).length, 1);
+    d.setMaximize(true, true);
+    assert.deepEqual(strips(c), []);
+    d.setMaximize(false, false);
+    assert.equal(strips(c).length, 1);
+    let during = null;
+    a.interactiveMoveResizeStepped.connect(() => { during = strips(c).length; });
+    a.userResize({ x: 0, y: 0, width: 700, height: 1080 });
+    assert.equal(during, 0);
+    assert.deepEqual(strips(c), [{ x: 700, y: 0, width: 1220, height: 30, tabs: "B C*" }]);
+});
+
+test("a stack that floats has its strip above it when there is room", () => {
+    const { ws, c } = setup();
+    const a = ws.open("A", { x: 100, y: 100, width: 640, height: 480 });
+    ws.open("B", { x: 600, y: 200, width: 500, height: 300 });
+    c.stackActive();
+    assert.deepEqual(strips(c), [{ x: 100, y: 70, width: 640, height: 30, tabs: "A B*" }]);
+    ws.activate(a);
+    a.userMove(400, 10);
+    assert.deepEqual(strips(c), [], "no room above a window at the top of the screen");
+});
+
+test("with Focus on, stacking onto a half of a pair un-maximizes the window into it", () => {
+    const ws = new FakeWorkspace();
+    ws.deferred = [];
+    const c = new Controller({ workspace: ws, maximizeArea: 2, config: makeConfig({ focus: true, pairChooser: false }), defer: f => ws.deferred.push(f) });
+    c.start();
+    const a = ws.open("A");
+    const b = ws.open("B");
+    ws.flush();
+    c.pairActive();
+    ws.flush(); ws.flush();
+    const d = ws.open("C");
+    ws.flush();
+    assert.equal(d.maximizeMode, 3);
+    c.stackActive();
+    ws.flush(); ws.flush(); ws.flush();
+    assert.equal(d.maximizeMode, 0);
+    assert.deepEqual(d.frameGeometry, BODY);
+    assert.deepEqual(b.frameGeometry, BODY);
+    assert.deepEqual(a.frameGeometry, LEFT);
+    c.unpairActive();
+    ws.flush(); ws.flush(); ws.flush();
+    assert.equal(d.maximizeMode, 3, "taken out, it is an ordinary maximized window again");
+    assert.deepEqual(b.frameGeometry, RIGHT);
 });

@@ -12,12 +12,15 @@ const MAX_PUT_BACK = 3;
 
 const MAXIMIZE_FULL = 3; // KWin::MaximizeFull
 
+// Height of the strip of tabs above a stack, in logical pixels.
+export const STRIP_HEIGHT = 30;
+
 export class Controller {
     // `config` is what makeConfig() returns. Without one, Focus is off.
     // `defer` runs a function once the compositor has finished what it is doing now.
     // `registry` is the object shared with the window switcher layout (shared.mjs).
     constructor({ workspace, maximizeArea, log = () => {}, config = makeConfig({ focus: false }), defer = f => f(),
-        registry = { entries: {} } }) {
+        registry = { entries: {}, strips: [] } }) {
         this.config = config;
         this.registry = registry;
         this.registry.highlight = config.pairHighlight;
@@ -36,6 +39,7 @@ export class Controller {
         this.watched = new Map(); // id -> [[signal, handler]], for every ordinary window
         this.history = []; // eligible windows, most recently active first
         this.globalLinks = [];
+        this.stripsKey = "[]";
     }
 
     start() {
@@ -51,6 +55,7 @@ export class Controller {
         this.connect(this.globalLinks, ws.windowActivated, w => this.onActivated(w));
         this.connect(this.globalLinks, ws.windowRemoved, w => this.onRemoved(w));
         this.connect(this.globalLinks, ws.virtualScreenGeometryChanged, () => this.onScreensChanged());
+        this.connect(this.globalLinks, ws.currentDesktopChanged, () => this.refreshStrips());
         this.log("started");
     }
 
@@ -62,6 +67,11 @@ export class Controller {
             for (const w of this.members(pair)) {
                 this.forget(w);
             }
+        }
+        this.model.dissolveAllStacks();
+        for (const w of [...this.windows.values()]) {
+            this.unlinkWindow(w);
+            this.forget(w);
         }
         this.disconnect(this.globalLinks);
         for (const links of this.watched.values()) {
@@ -75,6 +85,7 @@ export class Controller {
         this.requested.clear();
         this.unmaximizing.clear();
         this.history = [];
+        this.publishStrips();
         this.log("stopped");
     }
 
@@ -82,6 +93,9 @@ export class Controller {
     setConfig(config) {
         this.config = config;
         this.registry.highlight = config.pairHighlight;
+        for (const stack of this.model.stacks) {
+            this.updateStackSwitcher(stack);
+        }
         for (const pair of this.model.pairs) {
             this.updateSwitcher(pair);
         }
@@ -91,9 +105,15 @@ export class Controller {
 
     // The windows `active` could be paired with, the most recently used first.
     candidatesFor(active) {
-        return this.history.filter(w => w !== active && this.eligible(w)
-            && !this.model.pairOf(id(w)) && !w.minimized
-            && w.output === active.output && sharesDesktop(w, active));
+        return this.history.filter(w => this.reachable(active, w) && !this.model.pairOf(id(w)));
+    }
+
+    // Can `w` be offered as a partner or a place for `active`? Of a stack only the top
+    // is offered; it stands for the stack.
+    reachable(active, w) {
+        return w !== active && this.eligible(w) && !w.minimized
+            && this.model.topOf(id(w)) === id(w)
+            && w.output === active.output && sharesDesktop(w, active);
     }
 
     // Pair the active window. If the chooser is there (the Origami Chooser effect, which
@@ -114,7 +134,7 @@ export class Controller {
         if (!chooser) {
             return this.pair(active, candidates[0]);
         }
-        chooser.show({ active, candidates, pick: other => this.pair(active, other) });
+        chooser.show({ active, candidates, verb: "Pair", pick: other => this.pair(active, other) });
         return true;
     }
 
@@ -130,20 +150,8 @@ export class Controller {
         // Whichever is further left stays left; on a tie the earlier window goes left.
         const [first, second] = centre(active) < centre(other) ? [active, other] : [other, active];
         for (const w of [first, second]) {
-            // `geometry` is the window's floating geometry: what it has now, or for a
-            // maximized window what it had before, if the script saw it being maximized.
-            const maximized = w.maximizeMode === MAXIMIZE_FULL;
-            this.before.set(id(w), {
-                maximized,
-                geometry: maximized ? this.floating.get(id(w)) ?? null : rect(w.frameGeometry),
-            });
-            if (w.maximizeMode !== 0) {
-                // Applied later: until then the window still reads as maximized, which
-                // must not count as the user maximizing a member.
-                this.unmaximizing.add(id(w));
-                w.setMaximize(false, false);
-            }
-            this.windows.set(id(w), w);
+            this.manage(w);
+            this.unmaximize(w);
         }
         const pair = this.model.createPair(id(first), id(second));
         pair.front = id(active);
@@ -156,9 +164,14 @@ export class Controller {
         return true;
     }
 
-    // Dissolve the active window's pair and put both members back as they were.
+    // Take the active window out of what it is in: out of its stack if it is in one,
+    // otherwise its pair is dissolved and both members go back as they were.
     unpairActive() {
         const active = this.workspace.activeWindow;
+        if (active && this.model.stackOf(id(active))) {
+            this.leaveStack(active);
+            return true;
+        }
         const pair = active && this.model.pairOf(id(active));
         if (!pair) {
             this.log("unpair: the active window is not paired");
@@ -181,10 +194,76 @@ export class Controller {
         return true;
     }
 
-    // Emergency action: dissolve every pair and put the windows back as they were.
+    // Stack the active window with another: it joins that window's place and is the one
+    // showing. With the chooser the user picks the place; without it, the place is that
+    // of the window that was active before. The active window must be on its own.
+    stackActive() {
+        const active = this.workspace.activeWindow;
+        if (!active || !this.eligible(active) || this.model.pairOf(id(active)) || this.model.stackOf(id(active))) {
+            this.log("stack: the active window is in a pair or stack already, or cannot be stacked");
+            return false;
+        }
+        const candidates = this.history.filter(w => this.reachable(active, w));
+        if (!candidates.length) {
+            this.log("stack: no window to stack with");
+            return false;
+        }
+        const chooser = this.config.pairChooser ? this.registry.chooser : null;
+        if (!chooser) {
+            return this.stackOnto(active, candidates[0]);
+        }
+        chooser.show({ active, candidates, verb: "Stack", pick: other => this.stackOnto(active, other) });
+        return true;
+    }
+
+    stackOnto(joining, onto) {
+        if (joining.deleted || onto.deleted || !this.eligible(joining) || !this.reachable(joining, onto)
+            || !this.model.canStack(id(joining), id(onto))) {
+            this.log("stack: these two windows can no longer be stacked");
+            return false;
+        }
+        const old = onto;
+        const pair = this.model.pairOf(id(old));
+        for (const w of [onto, joining]) {
+            this.manage(w);
+            this.linkWindow(w);
+        }
+        const stack = this.model.stack(id(joining), id(onto));
+        this.log(`stack ${stack.id}: ${joining.caption} joined ${onto.caption}`);
+        this.afterTopChange(stack, old, joining, pair);
+        return true;
+    }
+
+    // Show the next or previous member of the active window's stack.
+    cycleStack(by) {
+        const active = this.workspace.activeWindow;
+        const stack = active && this.model.stackOf(id(active));
+        if (!stack) {
+            this.log("stack: the active window is not in a stack");
+            return false;
+        }
+        const n = stack.members.length;
+        const next = stack.members[(stack.members.indexOf(id(active)) + by + n) % n];
+        this.workspace.activeWindow = this.windows.get(next);
+        return true;
+    }
+
+    // Emergency action: dissolve every pair and stack and put the windows back as they
+    // were.
     dissolveAll() {
         for (const pair of this.model.pairs) {
             this.dissolve(pair, { restore: true });
+        }
+        for (const stack of this.model.stacks) {
+            const members = stack.members.map(m => this.windows.get(m));
+            this.model.dissolveStack(stack);
+            for (const w of members) {
+                const before = this.before.get(id(w));
+                this.unlinkWindow(w);
+                this.forget(w);
+                this.restore(w, before);
+            }
+            this.log(`stack ${stack.id}: dissolved`);
         }
         return true;
     }
@@ -214,9 +293,11 @@ export class Controller {
         }
         pair.ratio = resolved.ratio;
         pair.area = area;
-        pair.slots = { [pair.a]: resolved.a, [pair.b]: resolved.b };
-        this.setGeometry(a, resolved.a);
-        this.setGeometry(b, resolved.b);
+        pair.places = { [pair.a]: resolved.a, [pair.b]: resolved.b };
+        pair.slots = { [pair.a]: this.body(a, resolved.a), [pair.b]: this.body(b, resolved.b) };
+        this.setPlace(a, resolved.a);
+        this.setPlace(b, resolved.b);
+        this.refreshStrips();
         return true;
     }
 
@@ -245,25 +326,330 @@ export class Controller {
         }
     }
 
-    dissolve(pair, { restore }) {
-        const members = this.members(pair);
-        this.unlink(pair);
-        this.model.dissolve(pair);
-        for (const w of members) {
-            const before = this.before.get(id(w));
-            this.forget(w);
-            if (!restore || !before || w.deleted || w.maximizeMode !== 0 || w.fullScreen) {
-                continue;
-            }
-            // A window Focus would open maximized goes back to maximized, whatever shape
-            // it had when it was paired: that shape is often the half left over from an
-            // earlier pair. It becomes the geometry the window un-maximizes to.
-            if (before.maximized || this.focusApplies(w)) {
-                this.expand(w, before);
-            } else {
-                w.frameGeometry = before.geometry;
+    // --- stacks ------------------------------------------------------------------
+
+    // Start looking after a window: note how it is now, to put it back later.
+    // `geometry` is the window's floating geometry: what it has now, or for a maximized
+    // window what it had before, if the script saw it being maximized.
+    manage(w) {
+        if (!this.before.has(id(w))) {
+            const maximized = w.maximizeMode === MAXIMIZE_FULL;
+            this.before.set(id(w), {
+                maximized,
+                geometry: maximized ? this.floating.get(id(w)) ?? null : rect(w.frameGeometry),
+            });
+        }
+        this.windows.set(id(w), w);
+    }
+
+    // Applied later by KWin: until then the window still reads as maximized, which must
+    // not count as the user maximizing it.
+    unmaximize(w) {
+        if (w.maximizeMode !== 0) {
+            this.unmaximizing.add(id(w));
+            w.setMaximize(false, false);
+        }
+    }
+
+    // Put a window back as it was before the script looked after it.
+    restore(w, before) {
+        if (!before || w.deleted || w.maximizeMode !== 0 || w.fullScreen) {
+            return;
+        }
+        // A window Focus would open maximized goes back to maximized, whatever shape it
+        // had before: that shape is often the half left over from an earlier pair. It
+        // becomes the geometry the window un-maximizes to.
+        if (before.maximized || this.focusApplies(w)) {
+            this.expand(w, before);
+        } else if (before.geometry) {
+            w.frameGeometry = before.geometry;
+        }
+    }
+
+    followers(w) {
+        const stack = this.model.stackOf(id(w));
+        if (!stack) {
+            return [];
+        }
+        return stack.members.filter(m => m !== id(w)).map(m => this.windows.get(m)).filter(f => f && !f.deleted);
+    }
+
+    // What a window gets of its place in a pair: all of it, or for a stack what is left
+    // under the strip of tabs.
+    body(w, place) {
+        if (!this.model.stackOf(id(w))) {
+            return place;
+        }
+        return { x: place.x, y: place.y + STRIP_HEIGHT, width: place.width, height: place.height - STRIP_HEIGHT };
+    }
+
+    // Give a window its place in a pair, and the windows stacked under it the same.
+    setPlace(w, place) {
+        const target = this.body(w, place);
+        this.setGeometry(w, target);
+        if (this.model.topOf(id(w)) === id(w)) {
+            for (const f of this.followers(w)) {
+                this.unmaximize(f);
+                this.setGeometry(f, target);
             }
         }
+    }
+
+    // The members under the top of a stack take the top's place: its half of a pair,
+    // or wherever it is, or maximized if it is.
+    syncStack(stack) {
+        const top = this.windows.get(stack.top);
+        if (this.model.stackOf(stack.top) !== stack || !top || top.deleted || top.fullScreen
+            || this.interaction.has(stack.top) || this.unmaximizing.has(stack.top)) {
+            return;
+        }
+        const pair = this.model.pairOf(stack.top);
+        if (top.maximizeMode === MAXIMIZE_FULL) {
+            if (pair) {
+                return; // a maximized member sets its pair aside; the rest keep the half
+            }
+            for (const f of this.followers(top)) {
+                if (f.maximizeMode !== MAXIMIZE_FULL && !f.fullScreen) {
+                    f.setMaximize(true, true);
+                }
+            }
+        } else if (top.maximizeMode === 0) {
+            const slot = pair && !pair.suspended && pair.slots ? pair.slots[stack.top] : null;
+            const target = slot ?? rect(top.frameGeometry);
+            for (const f of this.followers(top)) {
+                this.unmaximize(f);
+                this.setGeometry(f, target);
+            }
+        }
+    }
+
+    scheduleSync(stack) {
+        if (stack.syncPending) {
+            return;
+        }
+        stack.syncPending = true;
+        this.defer(() => {
+            stack.syncPending = false;
+            this.syncStack(stack);
+        });
+    }
+
+    // `w` is now the top of its stack in place of `old`. If `old` was in `pair`, the
+    // model has already given `w` its position there.
+    afterTopChange(stack, old, w, pair) {
+        if (pair) {
+            if (pair.front === id(old)) {
+                pair.front = id(w);
+            }
+            delete this.registry.entries[id(old)];
+            this.unmaximize(w);
+            this.updateStackSwitcher(stack);
+            this.updateSwitcher(pair);
+            // `old` may have been maximized, with the pair set aside for it.
+            this.onPresentationChanged(w);
+            if (!pair.suspended && this.apply(pair, w)) {
+                this.raiseTogether(w);
+            }
+            return;
+        }
+        if (!old.deleted) {
+            if (old.maximizeMode === MAXIMIZE_FULL) {
+                if (w.maximizeMode !== MAXIMIZE_FULL) {
+                    w.setMaximize(true, true);
+                }
+            } else if (old.maximizeMode === 0) {
+                this.unmaximize(w);
+                this.setGeometry(w, rect(old.frameGeometry));
+            }
+        }
+        this.updateStackSwitcher(stack);
+        this.scheduleSync(stack);
+        this.refreshStrips();
+    }
+
+    // --- strips of tabs ----------------------------------------------------------
+    //
+    // A stack shows a strip of tabs, one per member. The script only works out where
+    // strips go (registry.strips); main.qml draws them. KWin keeps a script's own
+    // windows above all application windows, so a strip is only listed while nothing
+    // covers the place it goes.
+
+    activateMember(windowId) {
+        const w = this.windows.get(windowId);
+        if (w && !w.deleted) {
+            this.workspace.activeWindow = w;
+        }
+    }
+
+    closeMember(windowId) {
+        const w = this.windows.get(windowId);
+        if (w && !w.deleted) {
+            w.closeWindow();
+        }
+    }
+
+    refreshStrips() {
+        if (this.stripsPending || (!this.model.stacks.length && this.stripsKey === "[]")) {
+            return;
+        }
+        this.stripsPending = true;
+        this.defer(() => {
+            this.stripsPending = false;
+            this.publishStrips();
+        });
+    }
+
+    publishStrips() {
+        const strips = this.model.stacks.map(stack => this.stripFor(stack)).filter(s => s !== null);
+        const key = JSON.stringify(strips.map(s => [s.id, s.x, s.y, s.width, s.height, s.tabs.map(t => [t.id, t.top])]));
+        if (key === this.stripsKey) {
+            return;
+        }
+        this.stripsKey = key;
+        this.registry.strips = strips;
+        if (this.registry.onStrips) {
+            this.registry.onStrips();
+        }
+    }
+
+    stripFor(stack) {
+        const ws = this.workspace;
+        const top = this.windows.get(stack.top);
+        if (!top || top.deleted || top.minimized || top.fullScreen || top.maximizeMode !== 0
+            || !onCurrentDesktop(top, ws) || this.interaction.has(stack.top) || this.unmaximizing.has(stack.top)) {
+            return null;
+        }
+        const pair = this.model.pairOf(stack.top);
+        let band;
+        if (pair) {
+            // In a pair the strip takes the top of the stack's half.
+            const place = pair.places ? pair.places[stack.top] : null;
+            if (pair.suspended || !place || this.interaction.has(this.model.partnerOf(stack.top))) {
+                return null;
+            }
+            band = { x: place.x, y: place.y, width: place.width, height: STRIP_HEIGHT };
+        } else {
+            // A stack that floats has its strip above it, if there is room.
+            const g = rect(top.frameGeometry);
+            if (g.y - STRIP_HEIGHT < rect(ws.clientArea(this.maximizeArea, top)).y) {
+                return null;
+            }
+            band = { x: g.x, y: g.y - STRIP_HEIGHT, width: g.width, height: STRIP_HEIGHT };
+        }
+        const order = ws.stackingOrder;
+        for (let i = order.indexOf(top) + 1; i < order.length; i++) {
+            const o = order[i];
+            if (o.deleted || o.minimized || o.pid === -1 || stack.members.includes(id(o)) || !onCurrentDesktop(o, ws)) {
+                continue;
+            }
+            if (intersects(rect(o.frameGeometry), band)) {
+                return null;
+            }
+        }
+        const tabs = stack.members.map(m => ({ id: m, window: this.windows.get(m), top: m === stack.top }));
+        return { id: stack.id, x: band.x, y: band.y, width: band.width, height: band.height, tabs };
+    }
+
+    // A member other than the top was activated: it becomes the top.
+    bringToTop(stack, w) {
+        const old = this.windows.get(stack.top);
+        const pair = this.model.pairOf(stack.top);
+        this.model.setTop(stack, id(w));
+        this.afterTopChange(stack, old, w, pair);
+    }
+
+    // `w` leaves its stack: it was closed, taken out or dragged out. If it was the top,
+    // the member used last takes over. Returns what `w` was like before it was managed.
+    dropFromStack(w, { closed, wasActive = false }) {
+        const stack = this.model.stackOf(id(w));
+        const wasTop = stack.top === id(w);
+        const pair = this.model.pairOf(id(w));
+        const next = this.history.find(x => x !== w && stack.members.includes(id(x)));
+        const removed = this.model.removeFromStack(id(w), next ? id(next) : null);
+        const top = this.windows.get(removed.top);
+        const before = this.before.get(id(w));
+        this.unlinkWindow(w);
+        this.forget(w);
+        if (removed.dissolved) {
+            this.log(`stack ${stack.id}: one window left, dissolved`);
+        }
+        if (wasTop) {
+            this.afterTopChange(stack, w, top, pair);
+            if (closed && wasActive) {
+                this.workspace.activeWindow = top;
+            }
+        }
+        if (pair || this.model.pairOf(id(top))) {
+            // The half is laid out again: without a stack there is no strip of tabs.
+            const inPair = this.model.pairOf(id(top));
+            if (inPair && !inPair.suspended) {
+                this.apply(inPair, top);
+            }
+        }
+        this.refreshStrips();
+        if (removed.dissolved) {
+            if (!this.model.pairOf(id(top))) {
+                this.unlinkWindow(top);
+                this.forget(top);
+            } else if (!top.deleted && top.skipSwitcher && !this.config.pairSwitcher) {
+                top.skipSwitcher = false;
+            }
+        } else {
+            this.updateStackSwitcher(stack);
+        }
+        return before;
+    }
+
+    // Take a window out of its stack and put it back as it was.
+    leaveStack(w) {
+        const stack = this.model.stackOf(id(w));
+        const before = this.dropFromStack(w, { closed: false });
+        this.log(`stack ${stack.id}: ${w.caption} left`);
+        if (w.maximizeMode !== 0 && before && !before.maximized && !this.focusApplies(w)) {
+            // It was showing a maximized place; on its own it floated.
+            w.setMaximize(false, false);
+            if (before.geometry) {
+                w.frameGeometry = before.geometry;
+            }
+            return;
+        }
+        this.restore(w, before);
+    }
+
+    // In the window switcher only the top of a stack has an entry, when the setting for
+    // one entry per arrangement is on.
+    updateStackSwitcher(stack) {
+        if (this.model.stackOf(stack.top) !== stack) {
+            return;
+        }
+        for (const m of stack.members) {
+            const w = this.windows.get(m);
+            const hide = this.config.pairSwitcher && m !== stack.top;
+            const paired = m === stack.top && this.model.pairOf(m);
+            if (w && !w.deleted && !paired && w.skipSwitcher !== hide) {
+                w.skipSwitcher = hide;
+            }
+        }
+    }
+
+    dissolve(pair, { restore }) {
+        const members = this.members(pair);
+        this.model.dissolve(pair);
+        for (const w of members) {
+            this.unlinkWindow(w); // stays connected if the window is still in a stack
+            const before = this.before.get(id(w));
+            this.forget(w);
+            if (restore) {
+                this.restore(w, before);
+            }
+            // A stack that was in this half goes where its top goes.
+            const stack = this.model.stackOf(id(w));
+            if (stack) {
+                this.updateStackSwitcher(stack);
+                this.scheduleSync(stack);
+            }
+        }
+        this.refreshStrips();
         this.log(`pair ${pair.id}: dissolved`);
     }
 
@@ -310,15 +696,20 @@ export class Controller {
         }
     }
 
+    // The window is no longer in a pair. If it is still in a stack the script goes on
+    // looking after it, and only what belonged to the pair is dropped.
     forget(w) {
+        delete this.registry.entries[id(w)];
+        this.interaction.delete(id(w));
+        this.requested.delete(id(w));
+        if (this.model.stackOf(id(w))) {
+            return;
+        }
         if (!w.deleted && w.skipSwitcher) {
             w.skipSwitcher = false;
         }
-        delete this.registry.entries[id(w)];
         this.windows.delete(id(w));
         this.before.delete(id(w));
-        this.interaction.delete(id(w));
-        this.requested.delete(id(w));
         this.unmaximizing.delete(id(w));
     }
 
@@ -342,6 +733,7 @@ export class Controller {
         }
         this.workspace.raiseWindow(partner);
         this.workspace.raiseWindow(w);
+        this.refreshStrips();
     }
 
     // --- KWin to model -----------------------------------------------------------
@@ -374,6 +766,9 @@ export class Controller {
         }
         const links = [];
         this.connect(links, w.maximizedAboutToChange, mode => this.onAboutToMaximize(w, mode));
+        // Any window may come to cover a strip of tabs, or stop covering it.
+        this.connect(links, w.frameGeometryChanged, () => this.refreshStrips());
+        this.connect(links, w.minimizedChanged, () => this.refreshStrips());
         this.watched.set(id(w), links);
     }
 
@@ -386,6 +781,7 @@ export class Controller {
     }
 
     onAdded(w) {
+        this.refreshStrips();
         this.watch(w);
         if (this.wantsFocus(w)) {
             this.log(`focus: maximizing ${w.caption} (${w.resourceClass})`);
@@ -398,10 +794,15 @@ export class Controller {
     }
 
     onActivated(w) {
+        this.refreshStrips();
         if (!w || !this.eligible(w)) {
             return;
         }
         this.noteActivated(w);
+        const stack = this.model.stackOf(id(w));
+        if (stack && stack.top !== id(w)) {
+            this.bringToTop(stack, w);
+        }
         const pair = this.model.pairOf(id(w));
         if (pair && pair.front !== id(w)) {
             pair.front = id(w);
@@ -411,10 +812,18 @@ export class Controller {
     }
 
     onRemoved(w) {
+        this.refreshStrips();
+        const wasActive = this.history[0] === w;
         this.history = this.history.filter(x => x !== w);
         this.disconnect(this.watched.get(id(w)) ?? []);
         this.watched.delete(id(w));
         this.floating.delete(id(w));
+        if (this.model.stackOf(id(w))) {
+            // The rest of the stack keeps the place, and with it the half of a pair.
+            this.log(`${w.caption} closed, its stack shows the next window`);
+            this.dropFromStack(w, { closed: true, wasActive });
+            return;
+        }
         const removed = this.model.removeWindow(id(w));
         if (!removed) {
             return;
@@ -430,6 +839,7 @@ export class Controller {
     }
 
     onMoveResizeStarted(w) {
+        this.refreshStrips();
         this.interaction.set(id(w), w.resize ? "resize" : "move");
     }
 
@@ -452,10 +862,30 @@ export class Controller {
     onMoveResizeFinished(w) {
         const mode = this.interaction.get(id(w));
         this.interaction.delete(id(w));
+        this.refreshStrips();
         const requested = this.requested.get(id(w));
         this.requested.delete(id(w));
+        const stack = this.model.stackOf(id(w));
+        if (stack && mode === "move") {
+            const inPair = this.model.pairOf(id(w));
+            if (!inPair || inPair.suspended) {
+                // A stack that floats is moved as a whole.
+                this.scheduleSync(stack);
+                return;
+            }
+            // Dragged out of a half of a pair: it leaves the stack, the rest stays.
+            const mine = this.dropFromStack(w, { closed: false });
+            this.log(`${w.caption} was moved out of its stack`);
+            if (mine && mine.geometry) {
+                this.setGeometry(w, shapeAtDrop(requested ?? rect(w.frameGeometry), mine.geometry, this.workspace.cursorPos));
+            }
+            return;
+        }
         const pair = this.model.pairOf(id(w));
         if (!pair || pair.suspended) {
+            if (stack) {
+                this.scheduleSync(stack); // a floating stack was resized
+            }
             return;
         }
         if (mode === "resize") {
@@ -493,13 +923,18 @@ export class Controller {
         // Mid-drag only the partner is moved; the dragged window belongs to the user.
         const resolved = resolvePair(area, pair.orientation, pair.ratio, a.minSize, b.minSize);
         if (resolved) {
-            this.setGeometry(member === "a" ? b : a, member === "a" ? resolved.b : resolved.a);
+            this.setPlace(member === "a" ? b : a, member === "a" ? resolved.b : resolved.a);
         }
     }
 
     // Maximizing or fullscreening a member suspends the pair; restoring resumes it.
     onPresentationChanged(w) {
         const unmaximizedByScript = w.maximizeMode === 0 && this.unmaximizing.delete(id(w));
+        const stack = this.model.stackOf(id(w));
+        if (stack) {
+            this.scheduleSync(stack);
+        }
+        this.refreshStrips();
         const pair = this.model.pairOf(id(w));
         if (!pair) {
             return;
@@ -532,6 +967,10 @@ export class Controller {
     // is done unless the area differs from the one the pair was last laid out in, so a
     // window moved by other means is not pulled back.
     onGeometryChanged(w) {
+        const stack = this.model.stackOf(id(w));
+        if (stack && stack.top === id(w) && !this.model.pairOf(id(w)) && !this.interaction.has(id(w))) {
+            this.scheduleSync(stack); // a stack that floats goes where its top goes
+        }
         const pair = this.model.pairOf(id(w));
         if (!pair || pair.suspended || !pair.area || this.members(pair).some(m => this.interaction.has(id(m)))) {
             return;
@@ -599,6 +1038,16 @@ export class Controller {
     // pair keeps working there. The partner's own change signal ends up here too and
     // finds nothing left to do.
     onDesktopsChanged(w) {
+        if (this.model.topOf(id(w)) === id(w)) {
+            for (const f of this.followers(w)) {
+                if (f.onAllDesktops !== w.onAllDesktops) {
+                    f.onAllDesktops = w.onAllDesktops;
+                }
+                if (!sameDesktops(f, w)) {
+                    f.desktops = w.desktops;
+                }
+            }
+        }
         const pair = this.model.pairOf(id(w));
         if (!pair) {
             return;
@@ -620,6 +1069,11 @@ export class Controller {
 
     // Native tiling took the window: let it go rather than fight over geometry.
     onTileChanged(w) {
+        if (w.tile && this.model.stackOf(id(w))) {
+            this.log(`${w.caption} was tiled natively, taking it out of its stack`);
+            this.dropFromStack(w, { closed: false });
+            return;
+        }
         const pair = this.model.pairOf(id(w));
         if (pair && w.tile) {
             this.log(`${w.caption} was tiled natively, releasing its pair`);
@@ -631,6 +1085,17 @@ export class Controller {
 
     link(pair) {
         for (const w of this.members(pair)) {
+            this.linkWindow(w);
+        }
+    }
+
+    // Every window in a pair or a stack is listened to in the same way; the handlers
+    // work out what the window is part of.
+    linkWindow(w) {
+        if (this.links.has(id(w))) {
+            return;
+        }
+        {
             const links = [];
             this.connect(links, w.interactiveMoveResizeStarted, () => this.onMoveResizeStarted(w));
             this.connect(links, w.interactiveMoveResizeStepped, g => this.onMoveResizeStepped(w, g));
@@ -652,6 +1117,9 @@ export class Controller {
     }
 
     unlinkWindow(w) {
+        if (this.model.stackOf(id(w)) || this.model.pairOf(id(w))) {
+            return; // still part of something
+        }
         this.disconnect(this.links.get(id(w)) ?? []);
         this.links.delete(id(w));
     }
@@ -692,6 +1160,10 @@ function shapeAtDrop(drop, floating, cursor) {
 // so on a scaled screen a window does not end up at exactly the numbers it was given.
 function nearSize(p, q) {
     return Math.abs(p.width - q.width) < 2 && Math.abs(p.height - q.height) < 2;
+}
+
+function intersects(p, q) {
+    return p.x < q.x + q.width && q.x < p.x + p.width && p.y < q.y + q.height && q.y < p.y + p.height;
 }
 
 function sharesDesktop(p, q) {

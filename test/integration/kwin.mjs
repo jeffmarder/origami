@@ -50,6 +50,14 @@ export async function state() {
     return JSON.parse(line);
 }
 
+// The strips of tabs the script shows: [x, y, width, height] each, left to right.
+export async function strips() {
+    const [line] = await evalInKWin(`
+        print(JSON.stringify(workspace.windowList().filter(w => w.pid === -1 && w.caption.startsWith("origami-tabs-"))
+            .map(w => [w.x, w.y, w.width, w.height]).sort((p, q) => p[0] - q[0])));`);
+    return JSON.parse(line);
+}
+
 export async function onWindow(caption, body) {
     await evalInKWin(`const w = workspace.windowList().find(w => w.caption === ${JSON.stringify(caption)}); ${body}`);
     await settle();

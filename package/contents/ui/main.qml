@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 import QtQuick
+import QtQuick.Window
+import org.kde.kirigami as Kirigami
 import org.kde.kwin
 import "../code/controller.mjs" as Origami
 import "../code/focus.mjs" as Focus
@@ -9,6 +11,9 @@ Item {
     id: root
 
     property var controller: null
+
+    // Where the controller wants strips of tabs, one per stack that shows.
+    property var strips: []
 
     // Settings live in kwinrc, group [Script-origami]:
     //   focus         true or false: open ordinary application windows maximized
@@ -36,9 +41,149 @@ Item {
             defer: f => Qt.callLater(f),
             registry: Shared.registry,
         });
+        Shared.registry.onStrips = () => { root.strips = Shared.registry.strips; };
         controller.start();
     }
-    Component.onDestruction: controller.stop()
+    Component.onDestruction: {
+        controller.stop();
+        Shared.registry.onStrips = null;
+    }
+
+    // A strip of tabs is a window of the script's own. KWin shows such windows above
+    // all application windows and never gives them the keyboard focus; the controller
+    // lists a strip only while nothing covers its place.
+    Instantiator {
+        model: root.strips.length
+        delegate: Window {
+            id: strip
+
+            required property int index
+            readonly property var spec: root.strips[index] || null
+            // KWin's object for this window, once it is shown.
+            property var handle: null
+
+            title: "origami-tabs-" + index
+            flags: Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus
+            color: Kirigami.Theme.backgroundColor
+            visible: spec !== null
+            x: spec ? spec.x : 0
+            y: spec ? spec.y : 0
+            width: spec ? spec.width : 1
+            height: spec ? spec.height : 1
+
+            Kirigami.Theme.colorSet: Kirigami.Theme.Header
+            Kirigami.Theme.inherit: false
+
+            function place() {
+                if (!handle || !spec) {
+                    return;
+                }
+                const g = handle.frameGeometry;
+                if (g.x !== spec.x || g.y !== spec.y || g.width !== spec.width || g.height !== spec.height) {
+                    handle.frameGeometry = Qt.rect(spec.x, spec.y, spec.width, spec.height);
+                }
+            }
+            onSpecChanged: place()
+
+            Connections {
+                target: Workspace
+                function onWindowAdded(w) {
+                    if (w.pid === -1 && w.caption === strip.title) {
+                        w.skipTaskbar = true;
+                        w.skipSwitcher = true;
+                        w.skipPager = true;
+                        strip.handle = w;
+                        strip.place();
+                    }
+                }
+                function onWindowRemoved(w) {
+                    if (w === strip.handle) {
+                        strip.handle = null;
+                    }
+                }
+            }
+
+            Row {
+                anchors.fill: parent
+                Repeater {
+                    model: strip.spec ? strip.spec.tabs : []
+                    delegate: Rectangle {
+                        id: tab
+
+                        required property var modelData
+                        readonly property bool hovered: area.containsMouse || closeArea.containsMouse
+
+                        width: Math.min(Kirigami.Units.gridUnit * 14, Math.floor(strip.width / Math.max(1, strip.spec ? strip.spec.tabs.length : 1)))
+                        height: strip.height
+                        color: modelData.top ? Kirigami.Theme.alternateBackgroundColor
+                            : hovered ? Qt.alpha(Kirigami.Theme.hoverColor, 0.25) : "transparent"
+                        opacity: modelData.top || hovered ? 1 : 0.75
+
+                        MouseArea {
+                            id: area
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                            onClicked: mouse => {
+                                if (mouse.button === Qt.MiddleButton) {
+                                    root.controller.closeMember(tab.modelData.id);
+                                } else {
+                                    root.controller.activateMember(tab.modelData.id);
+                                }
+                            }
+                        }
+                        Kirigami.Icon {
+                            id: icon
+                            anchors.left: parent.left
+                            anchors.leftMargin: Kirigami.Units.smallSpacing * 2
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Kirigami.Units.iconSizes.small
+                            height: width
+                            source: tab.modelData.window.icon
+                        }
+                        Text {
+                            anchors.left: icon.right
+                            anchors.leftMargin: Kirigami.Units.smallSpacing * 2
+                            anchors.right: close.left
+                            anchors.rightMargin: Kirigami.Units.smallSpacing
+                            anchors.verticalCenter: parent.verticalCenter
+                            elide: Text.ElideRight
+                            textFormat: Text.PlainText
+                            color: Kirigami.Theme.textColor
+                            font.bold: tab.modelData.top
+                            text: tab.modelData.window.caption
+                        }
+                        Kirigami.Icon {
+                            id: close
+                            anchors.right: parent.right
+                            anchors.rightMargin: Kirigami.Units.smallSpacing * 2
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Kirigami.Units.iconSizes.small
+                            height: width
+                            source: "window-close-symbolic"
+                            opacity: tab.hovered ? (closeArea.containsMouse ? 1 : 0.7) : 0
+                            MouseArea {
+                                id: closeArea
+                                anchors.fill: parent
+                                anchors.margins: -Kirigami.Units.smallSpacing
+                                hoverEnabled: true
+                                onClicked: root.controller.closeMember(tab.modelData.id)
+                            }
+                        }
+                        // The line under the tab that shows.
+                        Rectangle {
+                            visible: tab.modelData.top
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            height: 2
+                            color: Kirigami.Theme.highlightColor
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     Connections {
         target: Options
@@ -55,7 +200,7 @@ Item {
     }
     ShortcutHandler {
         name: "OrigamiUnpair"
-        text: "Origami: Separate Active Window's Pair"
+        text: "Origami: Take Active Window out of Its Stack, or Separate Its Pair"
         sequence: "Meta+Alt+U"
         onActivated: root.controller.unpairActive()
     }
@@ -64,6 +209,24 @@ Item {
         text: "Origami: Switch to the Other Window of the Pair"
         sequence: "Meta+Alt+O"
         onActivated: root.controller.switchInPair()
+    }
+    ShortcutHandler {
+        name: "OrigamiStack"
+        text: "Origami: Stack Active Window with Another"
+        sequence: "Meta+Alt+G"
+        onActivated: root.controller.stackActive()
+    }
+    ShortcutHandler {
+        name: "OrigamiStackNext"
+        text: "Origami: Next Window of the Stack"
+        sequence: "Meta+Alt+]"
+        onActivated: root.controller.cycleStack(1)
+    }
+    ShortcutHandler {
+        name: "OrigamiStackPrevious"
+        text: "Origami: Previous Window of the Stack"
+        sequence: "Meta+Alt+["
+        onActivated: root.controller.cycleStack(-1)
     }
     ShortcutHandler {
         name: "OrigamiDissolveAll"

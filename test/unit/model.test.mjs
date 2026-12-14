@@ -85,3 +85,93 @@ test("dissolveAll empties the model and returns what it removed", () => {
     assert.deepEqual(m.pairs, []);
     assert.equal(m.pairOf("w4"), null);
 });
+
+// --- Stacks ----------------------------------------------------------------------------
+
+test("stacking makes the joining window the top of the place", () => {
+    const m = new Model();
+    const s = m.stack("b", "a");
+    assert.deepEqual(s.members, ["a", "b"]);
+    assert.equal(s.top, "b");
+    assert.equal(m.stackOf("a"), s);
+    assert.equal(m.topOf("a"), "b");
+    assert.equal(m.topOf("x"), "x");
+    assert.equal(m.stack("c", "a"), s, "onto any member of an existing stack");
+    assert.deepEqual(s.members, ["a", "b", "c"]);
+    assert.equal(s.top, "c");
+});
+
+test("a stacked or paired window cannot join another place, nor a window its own", () => {
+    const m = new Model();
+    m.stack("b", "a");
+    assert.equal(m.canStack("a", "c"), false);
+    assert.equal(m.canStack("a", "a"), false);
+    m.createPair("p", "q");
+    assert.equal(m.canStack("p", "a"), false);
+    assert.equal(m.canStack("c", "p"), true, "an independent window can join a half of a pair");
+    assert.throws(() => m.stack("a", "b"));
+});
+
+test("stacking onto a half of a pair puts the stack in that half", () => {
+    const m = new Model();
+    const pair = m.createPair("editor", "browser");
+    m.stack("terminal", "browser");
+    assert.equal(pair.b, "terminal", "the top stands for the stack in the pair");
+    assert.equal(m.pairOf("terminal"), pair);
+    assert.equal(m.pairOf("browser"), null);
+    assert.equal(m.pairOfPlace("browser"), pair);
+    assert.equal(m.partnerOf("editor"), "terminal");
+});
+
+test("changing the top moves the pair membership along", () => {
+    const m = new Model();
+    const pair = m.createPair("editor", "browser");
+    const s = m.stack("terminal", "browser");
+    assert.equal(m.setTop(s, "browser"), "terminal");
+    assert.equal(pair.b, "browser");
+    assert.equal(m.pairOf("terminal"), null);
+    assert.throws(() => m.setTop(s, "stranger"));
+});
+
+test("removing the top promotes another member; a stack of one dissolves", () => {
+    const m = new Model();
+    const pair = m.createPair("editor", "a");
+    m.stack("b", "a");
+    m.stack("c", "a");
+    let r = m.removeFromStack("c", "a");
+    assert.equal(r.top, "a");
+    assert.equal(r.dissolved, false);
+    assert.equal(pair.b, "a");
+    assert.equal(m.stackOf("c"), null);
+    r = m.removeFromStack("b");
+    assert.equal(r.dissolved, true);
+    assert.equal(m.stackOf("a"), null);
+    assert.equal(m.stacks.length, 0);
+    assert.equal(pair.b, "a", "the window left behind keeps the half of the pair");
+    assert.equal(m.removeFromStack("a"), null);
+});
+
+test("removing the top without a named successor promotes the member added last", () => {
+    const m = new Model();
+    m.stack("b", "a");
+    m.stack("c", "a");
+    assert.equal(m.removeFromStack("c").top, "b");
+});
+
+test("only the top of a stack can be paired", () => {
+    const m = new Model();
+    m.stack("b", "a");
+    assert.equal(m.canPair("a", "x"), false);
+    assert.equal(m.canPair("b", "x"), true);
+    assert.equal(m.canPair("b", "a"), false);
+});
+
+test("dissolving all stacks leaves pairs alone", () => {
+    const m = new Model();
+    const pair = m.createPair("p", "q");
+    m.stack("r", "q");
+    assert.equal(m.dissolveAllStacks().length, 1);
+    assert.equal(m.stackOf("r"), null);
+    assert.equal(pair.b, "r", "the top at that moment keeps the half");
+    assert.equal(m.pairs.length, 1);
+});

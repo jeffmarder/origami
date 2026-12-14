@@ -24,7 +24,10 @@ export class FakeSignal {
 const SIGNALS = ["interactiveMoveResizeStarted", "interactiveMoveResizeStepped",
     "interactiveMoveResizeFinished", "maximizedChanged", "fullScreenChanged", "tileChanged",
     "frameGeometryChanged", "desktopsChanged",
-    "outputChanged", "maximizedAboutToChange"];
+    "outputChanged", "maximizedAboutToChange", "minimizedChanged"];
+
+// Signals the controller connects on every ordinary window, paired or not.
+const WATCHED = 3;
 
 let nextId = 1;
 
@@ -92,6 +95,10 @@ export class FakeWindow {
         this.geometry = { ...this.geometry, x: this.geometry.x - this.output.area.x + output.area.x };
         this.output = output;
         this.outputChanged.emit();
+    }
+
+    closeWindow() {
+        this.workspace.close(this);
     }
 
     setMaximize(vertical, horizontal) {
@@ -179,7 +186,7 @@ export class FakeWindow {
     // Connections a pair makes to its members. The controller also watches every
     // ordinary window for being maximized; that one is counted in allLinked only.
     get linked() {
-        return this.allLinked - this.maximizedAboutToChange.count;
+        return this.allLinked - WATCHED * this.maximizedAboutToChange.count;
     }
 
     get allLinked() {
@@ -198,6 +205,7 @@ export class FakeWorkspace {
         this.cursorPos = { x: 0, y: 0 };
         this.windowAdded = new FakeSignal();
         this.virtualScreenGeometryChanged = new FakeSignal();
+        this.currentDesktopChanged = new FakeSignal();
         this.deferred = null; // set to [] to make setMaximize take effect on flush()
         this.windowActivated = new FakeSignal();
         this.windowRemoved = new FakeSignal();

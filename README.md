@@ -38,6 +38,29 @@ one thing:
 Separating a pair puts both windows back as they were: maximized if Focus applies to
 them, at their earlier place otherwise. The script never closes a window.
 
+**Stack.** Several windows can share one place, with one of them showing, the way tabs
+share a browser window. A shortcut stacks the active window with another: it takes that
+window's place and shows on top. The windows stay separate windows of their own
+applications.
+
+- A stack shows a strip of tabs above it, one tab per window. Click a tab to show that
+  window; the cross on a tab, or a middle click, closes the window.
+- Activating a window of a stack in any other way shows it too.
+- One half of a pair can hold a stack: an editor on one side, and a browser, a terminal
+  and the documentation sharing the other. Dragging the edge resizes every window of
+  the stack.
+- A stack on its own moves, resizes and maximizes as one. It can be paired as a whole.
+- Closing the window that shows brings up the one used before it. A stack left with one
+  window is an ordinary window again.
+- Taking a window out of a stack, with the shortcut or by dragging it out of a pair,
+  puts it back as it was. The rest of the stack stays.
+
+The strip of tabs is a window of the script's own, and KWin shows such windows above
+all application windows. So the strip is taken away while another window covers its
+place, and while the edge of its pair is being dragged. In a pair the strip takes the
+top 30 pixels of the stack's half. A stack on its own has the strip above it when there
+is room there; a maximized stack has no strip.
+
 **A pair in Alt+Tab.** Optional. With the switcher layout in `switcher/` and the
 `pairSwitcher` setting, a pair takes one entry in the window switcher, drawn with both
 windows and both application icons. See "Pairs in the window switcher" below.
@@ -80,8 +103,10 @@ pair, Escape or a click beside the list to cancel.
 - Listed are ordinary windows on the same screen and virtual desktop as the active
   window that are not minimized and not in a pair already.
 - If there is no such window the chooser does not open.
-- Set `pairChooser` to `false` to keep the effect installed and have the shortcut pair
-  with the previously active window again.
+- The stack shortcut opens the same list. There a window that is in a pair is listed
+  too: the active window joins its half.
+- Set `pairChooser` to `false` to keep the effect installed and have the shortcuts use
+  the previously active window again.
 - Like the switcher layout, the chooser finds the script by a relative path, so both
   have to be installed in the same place.
 
@@ -167,9 +192,12 @@ says what it changes.
 | Action | Default | Name in the shortcut settings |
 |---|---|---|
 | Pair the active window with another | Meta+Alt+J | Origami: Pair Active Window with Another |
-| Separate the active window's pair | Meta+Alt+U | Origami: Separate Active Window's Pair |
+| Stack the active window with another | Meta+Alt+G | Origami: Stack Active Window with Another |
+| Show the next window of the active window's stack | Meta+Alt+] | Origami: Next Window of the Stack |
+| Show the previous window of the active window's stack | Meta+Alt+[ | Origami: Previous Window of the Stack |
+| Take the active window out of its stack; if it is in none, separate its pair | Meta+Alt+U | Origami: Take Active Window out of Its Stack, or Separate Its Pair |
 | Go to the other window of the active window's pair | Meta+Alt+O | Origami: Switch to the Other Window of the Pair |
-| Separate every pair | Meta+Alt+Backspace | Origami: Dissolve All Arrangements |
+| Separate every pair and stack | Meta+Alt+Backspace | Origami: Dissolve All Arrangements |
 
 When pairing, the window that is further left stays on the left. The split starts at half
 and half, shifted if a window's minimum size needs more. If the two minimum sizes do not
@@ -213,8 +241,13 @@ A change to `focus` or `floatClasses` applies to windows opened afterwards. A ch
   pair it keeps the half's shape.
 - Only side-by-side pairs can be created; the code also handles one above the other, but
   nothing asks for it yet.
-- A pair holds two windows. Stacks (several windows sharing one place) are planned and
-  not built.
+- A maximized stack has no strip of tabs, and neither has one on its own at the top of
+  the screen. The shortcuts for next and previous still work there.
+- A stack cannot be made or changed with the mouse yet, apart from clicking its tabs and
+  dragging a window out of a pair.
+- With `pairSwitcher` on, only the showing window of a stack is in the window switcher.
+- How the strip of tabs behaves in the Overview and with more than one screen has not
+  been looked at.
 - Not tested: KDE Activities, XWayland applications, fractional scaling, the lock screen,
   applications that are slow to resize.
 - Whether a new window shows at its floating size for a moment before Focus maximizes it
