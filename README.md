@@ -2,11 +2,26 @@
 
 # Origami
 
-A KWin script for KDE Plasma 6 on Wayland. It is an experiment in window management
-built on one idea: the user says which windows belong together, and the window manager
-works out the geometry.
+Window pairs and tabbed stacks for KDE Plasma 6 on Wayland, as a KWin script.
 
-It is not a tiling window manager. Nothing is arranged unless you ask for it.
+Origami keeps the desktop you already know and adds two things to it. The way of
+working it is built for:
+
+1. **One thing on screen at a time.** An application opens maximized. Most of the time
+   that is all there is to it.
+2. **Alt+Tab moves between things.** Usually a thing is one window, as it always was.
+3. **Now and then, two windows belong together.** One shortcut puts them side by side
+   as a pair. From then on the pair is one thing: Alt+Tab shows it as one entry, going
+   to one window brings up both, and dragging the edge between them resizes both.
+4. **Or several windows share a place.** Another shortcut stacks a window onto another,
+   with a strip of tabs to move between them, the way tabs share a browser window. A
+   stack can fill the screen or be one half of a pair.
+5. **Everything else is as before.** Floating windows, dialogs, virtual desktops, the
+   panel and the Overview are left alone. Take a pair or a stack apart and its windows
+   go back to how they were.
+
+It is not a tiling window manager. Nothing is arranged unless you ask for it, there are
+no layouts to learn, and an arrangement never holds more than a pair of places.
 
 Status: early. It has automated tests against a real KWin and is in daily use on one
 machine.
@@ -71,9 +86,10 @@ top 30 pixels of the stack's half, and for a stack that fills the screen the top
 pixels of the working area. A stack that floats has the strip above it when there is
 room there.
 
-**A pair in Alt+Tab.** Optional. With the switcher layout in `switcher/` and the
-`pairSwitcher` setting, a pair takes one entry in the window switcher, drawn with both
-windows and both application icons. See "Pairs in the window switcher" below.
+**Arrangements in Alt+Tab.** A pair takes one entry in the window switcher, drawn with
+both windows and both application icons. A stack takes one entry too, with the icons of
+the windows under the showing one along its top. See "Arrangements in the window
+switcher" below.
 
 ## Requirements
 
@@ -85,30 +101,37 @@ windows and both application icons. See "Pairs in the window switcher" below.
 ## Install
 
 ```sh
-kpackagetool6 --type=KWin/Script -i package
-kwriteconfig6 --file kwinrc --group Plugins --key origamiEnabled true
-qdbus6 org.kde.KWin /KWin reconfigure
+./install.sh
 ```
 
-KWin keeps a list of installed scripts for a short while. In testing, a package
+This installs three packages for the current user and turns them on. Nothing needs
+root.
+
+- The script itself (`package/`).
+- The chooser (`chooser/`), a KWin effect that lists the windows to pair or stack with.
+- A window switcher layout (`switcher/`) that draws a pair or a stack as one entry. The
+  script makes it the Alt+Tab layout and says which layout was set before.
+
+KWin keeps a list of installed packages for a short while. In testing, a package
 installed while KWin was running was found between 10 and 20 seconds later, so if the
-script has not started, run the last command again after that.
+script has not started, run `./install.sh` again after that.
+
+`./install.sh --remove` turns everything off and removes it.
+
+The parts can also be installed one at a time with `kpackagetool6`
+(`--type=KWin/Script -i package`, `--type=KWin/Effect -i chooser`,
+`--type=KWin/WindowSwitcher -i switcher`) and turned on in System Settings: the script
+under Window Management, KWin Scripts; the chooser under Desktop Effects as "Origami
+Chooser"; the layout under Task Switcher as "Origami". Without the chooser the
+shortcuts use the window that was active before. Without the layout, set `pairSwitcher`
+to `false`.
 
 ## Choosing the window to pair with
 
-Optional. The chooser is a KWin effect, because KWin gives key presses to an effect and
-not to a script's own windows.
-
-```sh
-kpackagetool6 --type=KWin/Effect -i chooser
-kwriteconfig6 --file kwinrc --group Plugins --key origamichooserEnabled true
-qdbus6 org.kde.KWin /KWin reconfigure
-```
-
-It can also be turned on in System Settings under Window Management, Desktop Effects,
-as "Origami Chooser". With it running, the pair shortcut opens a full-screen list of
-windows, the most recently used first: arrow keys or Tab to move, Enter or a click to
-pair, Escape or a click beside the list to cancel.
+The chooser is a KWin effect, because KWin gives key presses to an effect and not to a
+script's own windows. The pair shortcut opens a full-screen list of windows, the most
+recently used first: arrow keys or Tab to move, Enter or a click to choose, Escape or a
+click beside the list to cancel.
 
 - Listed are ordinary windows on the same screen and virtual desktop as the active
   window that are not minimized and not in a pair already.
@@ -120,35 +143,33 @@ pair, Escape or a click beside the list to cancel.
 - Like the switcher layout, the chooser finds the script by a relative path, so both
   have to be installed in the same place.
 
-## Pairs in the window switcher
+## Arrangements in the window switcher
 
-Off by default. It needs two things: the switcher layout that comes with the script, and
-a setting that tells the script to hide one member of each pair from the switcher.
-
-```sh
-kpackagetool6 --type=KWin/WindowSwitcher -i switcher
-kwriteconfig6 --file kwinrc --group TabBox --key LayoutName origami
-kwriteconfig6 --file kwinrc --group Script-origami --key pairSwitcher true
-qdbus6 org.kde.KWin /KWin reconfigure
-```
+A pair, a stack, or a pair with a stack in it takes one entry in Alt+Tab. That needs the
+Origami switcher layout, which `install.sh` selects, and the `pairSwitcher` setting,
+which is on by default.
 
 The layout can also be chosen in System Settings under Window Management, Task Switcher,
-where it is listed as "Origami". It is KWin's Thumbnail Grid with one change: an entry
+where it is listed as "Origami". It is KWin's Thumbnail Grid with two changes: an entry
 that stands for a pair shows both windows as they are on the screen, both icons and both
-titles.
+titles; and an entry whose window has others stacked under it shows their icons in a
+row along its top.
 
 - The entry activates the member of the pair that was used last. The *Switch to the Other
   Window of the Pair* shortcut moves between the two.
 - A pair that is set aside, because one member is maximized or full screen, is two
   entries again.
-- Use the setting only together with this layout. Any other layout would show a pair as
-  one of its windows, with nothing to say the other is there.
+- With any other layout, a pair or a stack still takes one entry, drawn as the one
+  window that was used last, with nothing to say the others are there. Set
+  `pairSwitcher` to `false` to give every window its own entry again.
 - The layout finds the script's record of pairs by a relative path, so both packages
   have to be installed in the same place, as the commands in this file do.
 - While the pair's entry is selected, both members are shown by KWin's "show selected
   window" highlight. If you have turned that highlight off in the Task Switcher
   settings, set `pairHighlight` to `false` as well.
-- The pair's entry has no close button.
+- The entry of a pair or a stack has no close button.
+- Only windows on the current virtual desktop are listed if the Task Switcher is set
+  that way; the layout does not change which windows KWin lists.
 
 To go back: set `pairSwitcher` to `false`, and choose another layout (KWin's default is
 `thumbnail_grid`).
@@ -157,7 +178,7 @@ To go back: set `pairSwitcher` to `false`, and choose another layout (KWin's def
 
 There are three levels, from mild to complete.
 
-Separate every pair, keeping the script running: press the *Dissolve All Arrangements*
+Separate every pair and stack, keeping the script running: press the *Dissolve All Arrangements*
 shortcut (Meta+Alt+Backspace by default).
 
 Stop the script:
@@ -172,20 +193,20 @@ Windows stay where they are and go back to plain KWin behaviour.
 Remove it:
 
 ```sh
-kpackagetool6 --type=KWin/Script -r origami
-kpackagetool6 --type=KWin/WindowSwitcher -r origami    # if the switcher layout was installed
-kpackagetool6 --type=KWin/Effect -r origamichooser     # if the chooser was installed
+./install.sh --remove
 ```
 
+It turns the script and the chooser off, takes the Origami layout out of the Task
+Switcher setting if it is still selected there (KWin then uses its default), and removes
+the three packages. Shortcuts and settings stay in the configuration files.
+
 Stopping the script puts every window back in the window switcher. With the script
-stopped, the Origami layout is a plain thumbnail grid. With the script's files removed
-the layout cannot load: Alt+Tab still switches windows, but no switcher is drawn until
-another layout is chosen.
+stopped, the Origami layout is a plain thumbnail grid.
 
 ## Update
 
 ```sh
-kpackagetool6 --type=KWin/Script -u package
+./install.sh
 ```
 
 then log out and back in. KWin keeps the script's code in memory: in testing, turning the
@@ -223,7 +244,7 @@ Settings are in `kwinrc`, group `[Script-origami]`. There is no settings page ye
 |---|---|---|
 | `focus` | `true` | Open ordinary application windows maximized |
 | `floatClasses` | see below | Window classes that open floating, separated by commas or spaces |
-| `pairSwitcher` | `false` | A pair takes one entry in the window switcher; for use with the Origami switcher layout |
+| `pairSwitcher` | `true` | A pair or a stack takes one entry in the window switcher; meant for the Origami switcher layout |
 | `pairHighlight` | `true` | The Origami switcher layout highlights both members of a selected pair |
 | `pairChooser` | `true` | The pair shortcut opens the chooser, if the Origami Chooser effect is running |
 
@@ -257,7 +278,6 @@ A change to `focus` or `floatClasses` applies to windows opened afterwards. A ch
   the limit of three tries that a pair has.
 - A stack cannot be made or changed with the mouse yet, apart from clicking its tabs and
   dragging a window out of a pair.
-- With `pairSwitcher` on, only the showing window of a stack is in the window switcher.
 - How the strip of tabs behaves in the Overview and with more than one screen has not
   been looked at.
 - Not tested: KDE Activities, XWayland applications, fractional scaling, the lock screen,

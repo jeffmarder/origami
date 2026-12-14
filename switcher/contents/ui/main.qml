@@ -172,7 +172,17 @@ KWin.TabBoxSwitcher {
                             : pairing.first ? model.caption + "  +  " + partner.caption
                             : partner.caption + "  +  " + model.caption
 
-                        Accessible.name: pairCaption
+                        // The windows stacked under this entry's window, and under its
+                        // partner: they have no entries of their own.
+                        readonly property var stackedUnder: {
+                            const all = Shared.registry.stacks || {};
+                            const own = all[String(windowId)] || [];
+                            const others = partner ? all[String(partner.internalId)] || [] : [];
+                            const shown = pairing ? [pairing.window, partner] : [];
+                            return own.concat(others).filter(w => String(w.internalId) !== String(windowId) && shown.indexOf(w) < 0);
+                        }
+
+                        Accessible.name: stackedUnder.length ? pairCaption + ", and " + stackedUnder.length + " more in tabs" : pairCaption
 
                         readonly property bool current: GridView.isCurrentItem
                         function highlightIfPair() {
@@ -271,6 +281,39 @@ KWin.TabBoxSwitcher {
                                     }
                                 }
 
+                                // A stack: the windows under the one that shows, as a
+                                // row of small icons along the top, like tabs.
+                                Rectangle {
+                                    visible: thumbnailGridItem.stackedUnder.length > 0
+                                    anchors.top: parent.top
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    width: tabIcons.width + Kirigami.Units.smallSpacing * 4
+                                    height: tabIcons.height + Kirigami.Units.smallSpacing * 2
+                                    radius: Kirigami.Units.smallSpacing
+                                    color: Kirigami.Theme.backgroundColor
+                                    opacity: 0.9
+
+                                    Row {
+                                        id: tabIcons
+                                        anchors.centerIn: parent
+                                        spacing: Kirigami.Units.smallSpacing
+                                        PlasmaComponents3.Label {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            textFormat: Text.PlainText
+                                            text: "+"
+                                        }
+                                        Repeater {
+                                            model: thumbnailGridItem.stackedUnder
+                                            Kirigami.Icon {
+                                                required property var modelData
+                                                width: Kirigami.Units.iconSizes.smallMedium
+                                                height: width
+                                                source: modelData.icon
+                                            }
+                                        }
+                                    }
+                                }
+
                                 PlasmaComponents3.Button {
                                     id: closeButton
                                     anchors {
@@ -280,8 +323,8 @@ KWin.TabBoxSwitcher {
                                         rightMargin: -columnLayout.anchors.rightMargin
                                         topMargin: -columnLayout.anchors.topMargin
                                     }
-                                    // Not on a pair: it would close one of the two.
-                                    visible: !thumbnailGridItem.partner && model.closeable && typeof tabBox.model.close !== 'undefined' &&
+                                    // Not on a pair or a stack: it would close one of several.
+                                    visible: !thumbnailGridItem.partner && thumbnailGridItem.stackedUnder.length === 0 && model.closeable && typeof tabBox.model.close !== 'undefined' &&
                                             (thumbnailGridItem.containsMouse
                                             || closeButton.hovered
                                             || thumbnailGridItem.focus

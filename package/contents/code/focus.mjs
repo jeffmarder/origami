@@ -30,7 +30,7 @@ export function classMatches(list, windowClass) {
     return cls !== "" && list.some(entry => cls === entry || cls.endsWith("." + entry));
 }
 
-export function makeConfig({ focus = true, floatClasses = DEFAULT_FLOAT_CLASSES, pairSwitcher = false, pairHighlight = true,
+export function makeConfig({ focus = true, floatClasses = DEFAULT_FLOAT_CLASSES, pairSwitcher = true, pairHighlight = true,
     pairChooser = true } = {}) {
     return {
         focus: focus === true || focus === "true",

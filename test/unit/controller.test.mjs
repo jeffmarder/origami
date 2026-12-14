@@ -1211,10 +1211,13 @@ test("with one switcher entry per arrangement, only the showing member of a stac
     assert.deepEqual([a.skipSwitcher, b.skipSwitcher, d.skipSwitcher], [true, true, false]);
     assert.equal(registry.entries[sid(d)].partner, a);
     assert.equal(registry.entries[sid(b)], undefined);
+    assert.deepEqual(registry.stacks[sid(d)], [b, d], "the layout is told what else is in the stack");
+    assert.equal(registry.stacks[sid(a)], undefined);
     ws.activate(b);
     assert.deepEqual([a.skipSwitcher, b.skipSwitcher, d.skipSwitcher], [true, false, true]);
     c.unpairActive();
     assert.deepEqual([a.skipSwitcher, b.skipSwitcher, d.skipSwitcher], [true, false, false]);
+    assert.deepEqual(registry.stacks, {});
 });
 
 // --- Strips of tabs --------------------------------------------------------------------

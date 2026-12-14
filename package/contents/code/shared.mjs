@@ -9,4 +9,4 @@
 // switcher: the pairSwitcher setting is on and the pair is not suspended.
 // highlight: whether the layout asks KWin to highlight both members of a selected pair.
 // chooser: set by the chooser effect while it runs: { show({ active, candidates, pick }) }.
-export const registry = { entries: {}, highlight: true, chooser: null };
+export const registry = { entries: {}, stacks: {}, highlight: true, chooser: null };

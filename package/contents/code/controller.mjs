@@ -100,6 +100,7 @@ export class Controller {
         for (const pair of this.model.pairs) {
             this.updateSwitcher(pair);
         }
+        this.publishStrips();
     }
 
     // --- actions -----------------------------------------------------------------
@@ -514,7 +515,7 @@ export class Controller {
     }
 
     refreshStrips() {
-        if (this.stripsPending || (!this.model.stacks.length && this.stripsKey === "[]")) {
+        if (this.stripsPending || (!this.model.stacks.length && this.stripsKey === "[]" && !this.stacksListed)) {
             return;
         }
         this.stripsPending = true;
@@ -525,6 +526,19 @@ export class Controller {
     }
 
     publishStrips() {
+        // For the window switcher layout: the windows of each stack, by member. Only
+        // when a stack takes one entry there, so that the layout can show the rest.
+        const listed = {};
+        if (this.config.pairSwitcher) {
+            for (const stack of this.model.stacks) {
+                const windows = stack.members.map(m => this.windows.get(m)).filter(w => w && !w.deleted);
+                for (const m of stack.members) {
+                    listed[m] = windows;
+                }
+            }
+        }
+        this.registry.stacks = listed;
+        this.stacksListed = this.model.stacks.length > 0;
         const strips = this.model.stacks.map(stack => this.stripFor(stack)).filter(s => s !== null);
         const key = JSON.stringify(strips.map(s => [s.id, s.x, s.y, s.width, s.height, s.tabs.map(t => [t.id, t.top])]));
         if (key === this.stripsKey) {

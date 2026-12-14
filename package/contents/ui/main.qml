@@ -27,7 +27,7 @@ Item {
         return Focus.makeConfig({
             focus: KWin.readConfig("focus", true),
             floatClasses: KWin.readConfig("floatClasses", Focus.DEFAULT_FLOAT_CLASSES.join(", ")),
-            pairSwitcher: KWin.readConfig("pairSwitcher", false),
+            pairSwitcher: KWin.readConfig("pairSwitcher", true),
             pairHighlight: KWin.readConfig("pairHighlight", true),
             pairChooser: KWin.readConfig("pairChooser", true),
         });
