@@ -11,6 +11,8 @@ It is not a tiling window manager. Nothing is arranged unless you ask for it.
 Status: early. It has automated tests against a real KWin and is in daily use on one
 machine.
 
+![A 54-second demo: pairing two windows, resizing the pair, stacking a third window in tabs, Alt+Tab, taking a window out, a full-screen stack](assets/demo.gif)
+
 ![A terminal and a document viewer stacked in tabs on the left, paired with an editor on the right](assets/stack.png)
 
 ![The chooser: the windows the active one can be paired with](assets/chooser.png)
@@ -310,6 +312,7 @@ directories. It does not touch the desktop session it is started from.
 - `tools/input` moves and clicks the pointer and presses keys in it, through KWin's
   emulated-input interface.
 - `tools/readme-screenshots.mjs` takes the pictures at the top of this file.
+  `tools/readme-video.mjs` acts out the demo while `tools/record` films it.
 - `tools/screenshot file.png` saves a picture of its screen. The switcher test does not
   judge what the layout draws; a screenshot looked at by a person does.
 - `tools/testwindow.qml`, `tools/testdialog.qml`, `tools/testpanel.qml` and

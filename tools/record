@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Jeff Marder
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Record the sandbox compositor's screen, and make a video of the recording.
+
+    tools/record capture DIR             (run inside tools/sandbox; stop it with SIGTERM)
+    tools/record compose DIR OUT.gif [OUT.mp4]
+
+capture saves a picture of the screen, pointer included, as often as KWin's
+org.kde.KWin.ScreenShot2 interface answers, each named after the time it was taken.
+
+compose puts the pictures on a time line at a fixed frame rate and writes the captions
+from DIR/captions.json under them: a list of [seconds since the epoch, text] that the
+program driving the demo writes. It needs ffmpeg.
+"""
+import glob
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+
+FPS = 10
+BAR = 44  # height of the caption bar, in pixels of the output
+WIDTH = 960  # width of the output
+
+
+def capture(target):
+    import gi
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib
+    from PySide6.QtGui import QImage
+
+    os.makedirs(target, exist_ok=True)
+    running = [True]
+    signal.signal(signal.SIGTERM, lambda *_: running.__setitem__(0, False))
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    options = GLib.Variant("a{sv}", {"include-cursor": GLib.Variant("b", True)})
+    count = 0
+    while running[0]:
+        started = time.time()
+        read_fd, write_fd = os.pipe()
+        fds = Gio.UnixFDList.new()
+        handle = fds.append(write_fd)
+        os.close(write_fd)
+        try:
+            reply, _ = bus.call_with_unix_fd_list_sync(
+                "org.kde.KWin", "/org/kde/KWin/ScreenShot2", "org.kde.KWin.ScreenShot2",
+                "CaptureActiveScreen", GLib.Variant.new_tuple(options, GLib.Variant.new_handle(handle)),
+                None, Gio.DBusCallFlags.NONE, 5000, fds, None)
+        except GLib.Error:
+            os.close(read_fd)
+            time.sleep(0.2)
+            continue
+        del fds  # closes its copy of the write end
+        info = reply.unpack()[0]
+        wanted = info["stride"] * info["height"]
+        data = b""
+        with os.fdopen(read_fd, "rb") as pipe:
+            while len(data) < wanted:
+                chunk = pipe.read(wanted - len(data))
+                if not chunk:
+                    break
+                data += chunk
+        if len(data) == wanted:
+            image = QImage(data, info["width"], info["height"], info["stride"], QImage.Format(info["format"]))
+            image.save(os.path.join(target, "frame-%d.png" % int(started * 1000)), "PNG", 100)
+            count += 1
+        time.sleep(max(0.0, 1 / FPS - (time.time() - started)))
+    print(f"record: {count} pictures in {target}")
+
+
+def compose(source, *outputs):
+    from PIL import Image, ImageDraw, ImageFont
+
+    frames = sorted((int(os.path.basename(f)[6:-4]) / 1000, f) for f in glob.glob(os.path.join(source, "frame-*.png")))
+    captions = json.load(open(os.path.join(source, "captions.json")))
+    start, end = captions[0][0], captions[-1][0]
+    font = None
+    for path in ("/usr/share/fonts/noto/NotoSans-Regular.ttf", "/usr/share/fonts/dejavu/DejaVuSans.ttf"):
+        if os.path.exists(path):
+            font = ImageFont.truetype(path, 20)
+            break
+    font = font or ImageFont.load_default()
+    staged = os.path.join(source, "staged")
+    os.makedirs(staged, exist_ok=True)
+    for old in glob.glob(os.path.join(staged, "*.png")):
+        os.remove(old)
+    n, at, shown, cache = 0, 0, 0, {}
+    t = start
+    while t < end:
+        while at + 1 < len(frames) and frames[at + 1][0] <= t:
+            at += 1
+        while shown + 1 < len(captions) and captions[shown + 1][0] <= t:
+            shown += 1
+        key = (at, shown)
+        if key not in cache:
+            cache.clear()
+            picture = Image.open(frames[at][1]).convert("RGB")
+            height = round(picture.height * WIDTH / picture.width)
+            canvas = Image.new("RGB", (WIDTH, height + BAR), "#1b1e26")
+            canvas.paste(picture.resize((WIDTH, height), Image.LANCZOS), (0, 0))
+            draw = ImageDraw.Draw(canvas)
+            text = captions[shown][1]
+            box = draw.textbbox((0, 0), text, font=font)
+            draw.text(((WIDTH - box[2]) / 2, height + (BAR - 28) / 2), text, font=font, fill="#f2f2f2")
+            cache[key] = canvas
+        cache[key].save(os.path.join(staged, "%05d.png" % n))
+        n += 1
+        t += 1 / FPS
+    pattern = os.path.join(staged, "%05d.png")
+    for out in outputs:
+        if out.endswith(".gif"):
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(FPS), "-i", pattern, "-vf",
+                            "split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle",
+                            out], check=True)
+        else:
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(FPS), "-i", pattern,
+                            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "24", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", out], check=True)
+        print(f"record: {out}: {n} frames, {n / FPS:.0f} s, {os.path.getsize(out) / 1e6:.1f} MB")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "capture":
+        capture(sys.argv[2])
+    elif len(sys.argv) >= 4 and sys.argv[1] == "compose":
+        compose(sys.argv[2], *sys.argv[3:])
+    else:
+        sys.exit(__doc__)
