@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Controller: translates KWin events into model updates and model state into window
 // geometry and stacking. It reaches KWin only through the `workspace` object it is
@@ -152,6 +153,9 @@ export class Controller {
         for (const w of [first, second]) {
             this.manage(w);
             this.unmaximize(w);
+            if (this.model.stackOf(id(w))) {
+                this.model.stackOf(id(w)).fill = false;
+            }
         }
         const pair = this.model.createPair(id(first), id(second));
         pair.front = id(active);
@@ -395,8 +399,13 @@ export class Controller {
         }
     }
 
-    // The members under the top of a stack take the top's place: its half of a pair,
-    // or wherever it is, or maximized if it is.
+    // The members under the top of a stack take the top's place: its half of a pair, or
+    // wherever it floats.
+    //
+    // A stack that would be maximized fills the working area instead (stack.fill): its
+    // windows are not maximized but take the area under the strip of tabs, which a
+    // maximized window would leave no room for. Maximizing the showing window of such a
+    // stack by hand does maximize it, over the strip, until it is restored.
     syncStack(stack) {
         const top = this.windows.get(stack.top);
         if (this.model.stackOf(stack.top) !== stack || !top || top.deleted || top.fullScreen
@@ -404,23 +413,39 @@ export class Controller {
             return;
         }
         const pair = this.model.pairOf(stack.top);
+        this.refreshStrips();
         if (top.maximizeMode === MAXIMIZE_FULL) {
-            if (pair) {
-                return; // a maximized member sets its pair aside; the rest keep the half
+            if (pair || stack.fill) {
+                return; // maximized by hand: set aside until it is restored
             }
-            for (const f of this.followers(top)) {
-                if (f.maximizeMode !== MAXIMIZE_FULL && !f.fullScreen) {
-                    f.setMaximize(true, true);
-                }
-            }
-        } else if (top.maximizeMode === 0) {
-            const slot = pair && !pair.suspended && pair.slots ? pair.slots[stack.top] : null;
+            stack.fill = true;
+            this.unmaximize(top); // comes back here once KWin has applied it
+            return;
+        }
+        if (top.maximizeMode !== 0) {
+            return;
+        }
+        if (pair) {
+            const slot = !pair.suspended && pair.slots ? pair.slots[stack.top] : null;
             const target = slot ?? rect(top.frameGeometry);
             for (const f of this.followers(top)) {
                 this.unmaximize(f);
                 this.setGeometry(f, target);
             }
+            return;
         }
+        const target = stack.fill ? this.fillBody(top) : rect(top.frameGeometry);
+        this.setGeometry(top, target);
+        for (const f of this.followers(top)) {
+            this.unmaximize(f);
+            this.setGeometry(f, target);
+        }
+    }
+
+    // The working area of the output `w` is on, without the strip of tabs at its top.
+    fillBody(w) {
+        const area = rect(this.workspace.clientArea(this.maximizeArea, w));
+        return { x: area.x, y: area.y + STRIP_HEIGHT, width: area.width, height: area.height - STRIP_HEIGHT };
     }
 
     scheduleSync(stack) {
@@ -452,15 +477,15 @@ export class Controller {
             }
             return;
         }
-        if (!old.deleted) {
-            if (old.maximizeMode === MAXIMIZE_FULL) {
-                if (w.maximizeMode !== MAXIMIZE_FULL) {
-                    w.setMaximize(true, true);
-                }
-            } else if (old.maximizeMode === 0) {
-                this.unmaximize(w);
-                this.setGeometry(w, rect(old.frameGeometry));
-            }
+        if (!old.deleted && old.maximizeMode === MAXIMIZE_FULL && this.model.stackOf(id(old)) === stack) {
+            stack.fill = true;
+            this.unmaximize(old);
+        }
+        if (stack.fill) {
+            this.unmaximize(w);
+        } else if (!old.deleted && old.maximizeMode === 0) {
+            this.unmaximize(w);
+            this.setGeometry(w, rect(old.frameGeometry));
         }
         this.updateStackSwitcher(stack);
         this.scheduleSync(stack);
@@ -528,6 +553,9 @@ export class Controller {
                 return null;
             }
             band = { x: place.x, y: place.y, width: place.width, height: STRIP_HEIGHT };
+        } else if (stack.fill) {
+            const area = rect(ws.clientArea(this.maximizeArea, top));
+            band = { x: area.x, y: area.y, width: area.width, height: STRIP_HEIGHT };
         } else {
             // A stack that floats has its strip above it, if there is room.
             const g = rect(top.frameGeometry);
@@ -589,8 +617,12 @@ export class Controller {
         this.refreshStrips();
         if (removed.dissolved) {
             if (!this.model.pairOf(id(top))) {
+                const topBefore = this.before.get(id(top));
                 this.unlinkWindow(top);
                 this.forget(top);
+                if (stack.fill) {
+                    this.expand(top, topBefore); // on its own it is maximized again
+                }
             } else if (!top.deleted && top.skipSwitcher && !this.config.pairSwitcher) {
                 top.skipSwitcher = false;
             }
@@ -661,6 +693,13 @@ export class Controller {
     // the half stays as restore geometry.
     expand(w, before) {
         if (w.deleted || w.maximizeMode !== 0 || w.fullScreen) {
+            return;
+        }
+        const stack = this.model.stackOf(id(w));
+        if (stack) {
+            // A stack fills the working area rather than being maximized.
+            stack.fill = true;
+            this.scheduleSync(stack);
             return;
         }
         const floating = before ? before.geometry : null;
@@ -868,12 +907,13 @@ export class Controller {
         const stack = this.model.stackOf(id(w));
         if (stack && mode === "move") {
             const inPair = this.model.pairOf(id(w));
-            if (!inPair || inPair.suspended) {
+            if (inPair ? inPair.suspended : !stack.fill) {
                 // A stack that floats is moved as a whole.
                 this.scheduleSync(stack);
                 return;
             }
-            // Dragged out of a half of a pair: it leaves the stack, the rest stays.
+            // Dragged out of a half of a pair, or out of a stack that fills the working
+            // area: it leaves the stack, the rest stays.
             const mine = this.dropFromStack(w, { closed: false });
             this.log(`${w.caption} was moved out of its stack`);
             if (mine && mine.geometry) {
@@ -884,7 +924,10 @@ export class Controller {
         const pair = this.model.pairOf(id(w));
         if (!pair || pair.suspended) {
             if (stack) {
-                this.scheduleSync(stack); // a floating stack was resized
+                if (!pair && mode === "resize") {
+                    stack.fill = false; // resized by hand: it floats from here on
+                }
+                this.scheduleSync(stack);
             }
             return;
         }
@@ -1018,6 +1061,9 @@ export class Controller {
     }
 
     onScreensChanged() {
+        for (const stack of this.model.stacks) {
+            this.scheduleSync(stack);
+        }
         for (const pair of this.model.pairs) {
             this.onGeometryChanged(this.windows.get(pair.a));
         }

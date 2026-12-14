@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Stacks in a real KWin (the sandbox): several windows in one half of a pair, with a
 // strip of tabs. The steps build on each other, so they run in order inside one test.
@@ -113,12 +114,43 @@ test("stack lifecycle in the sandbox compositor", async t => {
         assert.deepEqual(await kwin.strips(), []);
     });
 
+    await t.test("stacking maximized windows fills the screen under a strip of tabs", async () => {
+        await kwin.shortcut("OrigamiDissolveAll");
+        await kwin.open("M");
+        await kwin.open("N");
+        await kwin.onWindow("M", "w.setMaximize(true, true);");
+        await kwin.onWindow("N", "w.setMaximize(true, true);");
+        await kwin.activate("M");
+        await kwin.activate("N");
+        await kwin.shortcut("OrigamiStack");
+        await kwin.settle();
+        const s = await kwin.state();
+        assert.deepEqual([s.M.max, s.N.max], [0, 0]);
+        assert.deepEqual(s.N.geo, [0, 30, 1920, 1050]);
+        assert.deepEqual(s.M.geo, [0, 30, 1920, 1050]);
+        assert.deepEqual(await kwin.strips(), [[0, 0, 1920, 30]]);
+        await kwin.input("move", 60, 15, "down", "up");
+        await kwin.settle();
+        assert.equal((await kwin.state()).active, "M");
+    });
+
+    await t.test("taken out of it, both are maximized again", async () => {
+        await kwin.shortcut("OrigamiUnpair");
+        await kwin.settle();
+        const s = await kwin.state();
+        assert.deepEqual([s.M.max, s.N.max], [3, 3]);
+        assert.deepEqual(await kwin.strips(), []);
+        await kwin.close("M");
+        await kwin.close("N");
+    });
+
     await t.test("unloading the script takes the strips away", async () => {
         await kwin.open("E");
         await kwin.activate("B");
         await kwin.activate("E");
         await kwin.shortcut("OrigamiStack");
-        assert.deepEqual(await kwin.strips(), [STRIP]);
+        // B floats by now, so the strip is above it rather than in a half of a pair.
+        assert.equal((await kwin.strips()).length, 1);
         await kwin.unloadOrigami();
         assert.deepEqual(await kwin.strips(), []);
         await kwin.loadOrigami();

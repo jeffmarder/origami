@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -1007,6 +1008,9 @@ const sid = w => String(w.internalId);
 // The right half without the strip of tabs above it.
 const BODY = { x: 960, y: 30, width: 960, height: 1050 };
 const RIGHT_STRIP = { x: 960, y: 0, width: 960, height: 30 };
+// The whole working area without the strip of tabs.
+const FILL = { x: 0, y: 30, width: 1920, height: 1050 };
+const FILL_STRIP = { x: 0, y: 0, width: 1920, height: 30 };
 
 // A | B paired, then C opened floating and stacked onto B's half (no chooser in tests:
 // the place is that of the window active before, which is B).
@@ -1084,8 +1088,12 @@ test("closing the other half leaves the stack with the whole area", () => {
     ws.close(a);
     assert.equal(c.model.pairs.length, 0);
     assert.equal(c.model.stacks.length, 1);
-    assert.equal(d.maximizeMode, 3);
-    assert.equal(b.maximizeMode, 3, "the member underneath follows");
+    assert.equal(d.maximizeMode, 0, "a stack is not maximized: it fills the area under its tabs");
+    assert.deepEqual(d.frameGeometry, FILL);
+    assert.deepEqual(b.frameGeometry, FILL);
+    assert.deepEqual(strips(c), [{ ...FILL_STRIP, tabs: "B C*" }]);
+    ws.close(b);
+    assert.equal(d.maximizeMode, 3, "the last window is an ordinary maximized window");
 });
 
 test("taking a window out of a stack puts it back where it was", () => {
@@ -1146,9 +1154,9 @@ test("two free windows stack in the place of the one stacked onto", () => {
     ws.activate(b);
     assert.deepEqual(b.frameGeometry, a.frameGeometry, "a floating stack moves as one");
     b.setMaximize(true, true);
-    assert.equal(a.maximizeMode, 3, "and is maximized as one");
-    b.setMaximize(false, false);
-    assert.equal(a.maximizeMode, 0);
+    assert.equal(b.maximizeMode, 0, "maximized, it fills the area under its tabs instead");
+    assert.deepEqual(b.frameGeometry, FILL);
+    assert.deepEqual(a.frameGeometry, FILL);
 });
 
 test("a stack can be paired as a whole", () => {
@@ -1303,4 +1311,73 @@ test("with Focus on, stacking onto a half of a pair un-maximizes the window into
     ws.flush(); ws.flush(); ws.flush();
     assert.equal(d.maximizeMode, 3, "taken out, it is an ordinary maximized window again");
     assert.deepEqual(b.frameGeometry, RIGHT);
+});
+
+// Two maximized windows, as Focus leaves them, stacked.
+function filled() {
+    const s = setup();
+    s.a = s.ws.open("A", { x: 100, y: 100, width: 640, height: 480 });
+    s.a.setMaximize(true, true);
+    s.b = s.ws.open("B", { x: 200, y: 150, width: 700, height: 500 });
+    s.b.setMaximize(true, true);
+    assert.equal(s.c.stackActive(), true);
+    return s;
+}
+
+test("stacking maximized windows fills the working area under a strip of tabs", () => {
+    const { ws, c, a, b } = filled();
+    assert.deepEqual([a.maximizeMode, b.maximizeMode], [0, 0]);
+    assert.deepEqual(a.frameGeometry, FILL);
+    assert.deepEqual(b.frameGeometry, FILL);
+    assert.deepEqual(strips(c), [{ ...FILL_STRIP, tabs: "A B*" }]);
+    ws.activate(a);
+    assert.deepEqual(strips(c), [{ ...FILL_STRIP, tabs: "A* B" }]);
+    assert.deepEqual(a.frameGeometry, FILL);
+});
+
+test("taking a window out of a filling stack maximizes both again", () => {
+    const { c, a, b } = filled();
+    c.unpairActive();
+    assert.deepEqual([a.maximizeMode, b.maximizeMode], [3, 3]);
+    assert.deepEqual(strips(c), []);
+    b.setMaximize(false, false);
+    assert.deepEqual(b.frameGeometry, { x: 200, y: 150, width: 700, height: 500 }, "and it un-maximizes to where it floated");
+    assert.equal(a.linked + b.linked, 0);
+});
+
+test("maximizing the showing window of a filling stack by hand covers the tabs until restored", () => {
+    const { c, a, b } = filled();
+    b.setMaximize(true, true);
+    assert.equal(b.maximizeMode, 3);
+    assert.equal(a.maximizeMode, 0);
+    assert.deepEqual(strips(c), []);
+    b.setMaximize(false, false);
+    assert.deepEqual(b.frameGeometry, FILL);
+    assert.equal(strips(c).length, 1);
+});
+
+test("a window dragged out of a filling stack leaves it at its earlier size", () => {
+    const { c, a, b } = filled();
+    b.userMove(900, 300);
+    assert.equal(c.model.stacks.length, 0);
+    assert.equal(b.frameGeometry.width, 700);
+    assert.equal(a.maximizeMode, 3);
+});
+
+test("a filling stack follows the working area", () => {
+    const { ws, a, b } = filled();
+    ws.setArea({ x: 0, y: 0, width: 1920, height: 1040 });
+    assert.deepEqual(b.frameGeometry, { x: 0, y: 30, width: 1920, height: 1010 });
+    assert.deepEqual(a.frameGeometry, b.frameGeometry);
+});
+
+test("a filling stack paired and separated again fills the area again", () => {
+    const { ws, c, a, b } = filled();
+    const e = ws.open("E", { x: 900, y: 0, width: 300, height: 300 });
+    c.pairActive();
+    assert.deepEqual(b.frameGeometry, { x: 0, y: 30, width: 960, height: 1050 });
+    c.unpairActive();
+    assert.deepEqual(b.frameGeometry, FILL);
+    assert.deepEqual(a.frameGeometry, FILL);
+    assert.deepEqual(e.frameGeometry, { x: 900, y: 0, width: 300, height: 300 });
 });
