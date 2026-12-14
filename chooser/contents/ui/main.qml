@@ -55,17 +55,50 @@ KWin.SceneEffect {
         }
     }
 
-    // One per screen. The list is on the screen of the window being paired; the other
-    // screens are only dimmed.
+    // One per screen: the desktop as it was, dimmed. The list is on the screen of the
+    // window being paired.
     delegate: Rectangle {
         id: view
 
-        readonly property bool main: effect.request !== null && KWin.SceneView.screen === effect.request.active.output
+        // Light text and a dark highlight, whatever the desktop's colour scheme: the
+        // list sits on a darkened picture.
+        Kirigami.Theme.colorSet: Kirigami.Theme.Complementary
+        Kirigami.Theme.inherit: false
+
+        readonly property var screen: KWin.SceneView.screen
+        readonly property bool main: effect.request !== null && screen === effect.request.active.output
         readonly property int columns: Math.max(1, Math.min(effect.candidates.length,
             Math.floor((width * 0.9) / grid.cellWidth)))
 
-        color: Qt.rgba(Kirigami.Theme.backgroundColor.r, Kirigami.Theme.backgroundColor.g, Kirigami.Theme.backgroundColor.b, 0.92)
+        color: "black"
         focus: true
+
+        // A scene effect replaces the picture of the screen, so the desktop is drawn
+        // again here: every window of this screen and virtual desktop, the wallpaper and
+        // panels among them, where it is and in stacking order.
+        Repeater {
+            model: KWin.WindowFilterModel {
+                activity: KWin.Workspace.currentActivity
+                desktop: KWin.Workspace.currentDesktop
+                screenName: view.screen.name
+                windowModel: KWin.WindowModel {}
+            }
+            KWin.WindowThumbnail {
+                wId: model.window.internalId
+                x: model.window.x - view.screen.geometry.x
+                y: model.window.y - view.screen.geometry.y
+                width: model.window.width
+                height: model.window.height
+                z: model.window.stackingOrder
+                visible: !model.window.minimized
+            }
+        }
+        Rectangle {
+            anchors.fill: parent
+            z: 100000
+            color: "black"
+            opacity: 0.7
+        }
 
         Keys.onPressed: event => {
             switch (event.key) {
@@ -100,11 +133,13 @@ KWin.SceneEffect {
         // A click beside the list cancels.
         MouseArea {
             anchors.fill: parent
+            z: 100001
             onClicked: effect.close()
         }
 
         ColumnLayout {
             visible: view.main
+            z: 100002
             anchors.centerIn: parent
             spacing: Kirigami.Units.gridUnit
 
