@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Put two windows side by side by setting frame geometry, and watch what comes back.
 // Expects windows titled A (no minimum size) and B (minimum width 1200).

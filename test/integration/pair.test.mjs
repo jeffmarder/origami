@@ -1,5 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The spike script running in a real KWin (the sandbox), driven through its shortcuts.
+// The script running in a real KWin (the sandbox), driven through its shortcuts.
 // The steps build on each other, so they run in order inside one test.
 
 import { test, after } from "node:test";

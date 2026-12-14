@@ -1,1 +1,18 @@
+# Notes that are not part of the project
 docs/private/
+
+# Node
+node_modules/
+npm-debug.log*
+
+# Editors and desktop
+*.swp
+*~
+.kate-swp
+*.kate-swp
+.directory
+.idea/
+.vscode/
+
+# Local settings of coding assistants
+.claude/

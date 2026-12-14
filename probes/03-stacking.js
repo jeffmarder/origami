@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Can a script raise two windows together when one of them is activated?
 // Expects windows titled A, B (the pair) and C (unrelated, on top).

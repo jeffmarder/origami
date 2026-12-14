@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 Jeff Marder
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Run a command against a throwaway KWin Wayland instance.
 #

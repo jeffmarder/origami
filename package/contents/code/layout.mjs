@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Layout resolver: turns a pair's orientation and ratio into two rectangles inside a
 // work area. Plain numbers in, plain numbers out.

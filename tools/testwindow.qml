@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // A plain client window for sandbox tests.
 //   qml6 tools/testwindow.qml -- TITLE [MIN_WIDTH MIN_HEIGHT]

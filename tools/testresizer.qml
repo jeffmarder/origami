@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // A client window that changes its own size some time after it opens, the way an
 // application does when it restores a remembered window size.

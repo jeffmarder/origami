@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Stand-ins for the parts of KWin's scripting API the controller uses. Their behaviour
 // follows what the probes in probes/ recorded on KWin 6.7.6; the one deliberate

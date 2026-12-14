@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Native custom tiles: can a script build a pair from them, and can two pairs with
 // different ratios live on one desktop? Expects windows titled A, B, C, D.

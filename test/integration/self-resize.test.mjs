@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // A member of a pair whose application changes the window's size by itself, as an
 // application does when it restores a remembered size after starting.

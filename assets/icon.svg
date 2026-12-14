@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 Jeff Marder -->
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Origami</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2b3140"/>
+      <stop offset="1" stop-color="#171a22"/>
+    </linearGradient>
+    <linearGradient id="left" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6fd3ff"/>
+      <stop offset="1" stop-color="#2f9be0"/>
+    </linearGradient>
+    <linearGradient id="right" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffb37a"/>
+      <stop offset="1" stop-color="#f0683c"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#bg)"/>
+  <!-- A sheet folded down the middle: two panes that belong together. -->
+  <polygon points="44,84 124,60 124,204 44,180" fill="url(#left)"/>
+  <!-- The right pane is a stack: two sheets show behind the front one. -->
+  <polygon points="132,44 212,68 212,164 132,188" fill="#f0683c" opacity="0.35"/>
+  <polygon points="132,52 212,76 212,172 132,196" fill="#f0683c" opacity="0.6"/>
+  <polygon points="132,60 212,84 212,180 132,204" fill="url(#right)"/>
+  <!-- The folded corner. -->
+  <polygon points="44,180 76,188 44,152" fill="#ffffff" opacity="0.35"/>
+</svg>

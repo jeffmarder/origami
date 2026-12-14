@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The chooser of the Origami script: a full-screen list of the windows the active window
 // can be paired with. A KWin script's own windows are not given key presses, a scene

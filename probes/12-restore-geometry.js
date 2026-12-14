@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Can a script choose the geometry a window returns to when it is un-maximized?
 // Expects windows titled A and B.

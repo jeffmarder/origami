@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Interactive move and resize: which signals fire, and can a script tell its own
 // geometry changes from the user's? Expects a window titled A.

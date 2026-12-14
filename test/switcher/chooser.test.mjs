@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The chooser in a real KWin: the pair shortcut opens it, keys and the pointer pick a
 // window. Script, switcher layout and chooser effect are installed as packages

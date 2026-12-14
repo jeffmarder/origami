@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Focus in a real KWin: which new windows open maximized, with the default settings and
 // after the settings change.

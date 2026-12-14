@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Quick tiles: are left and right halves resized together, and is the split shared by
 // every quick-tiled window on the desktop? Expects windows titled A, B, C, D.

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Helpers for driving the sandbox compositor from Node. Run under tools/sandbox.
 

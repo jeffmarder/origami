@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // A pair when the space around it changes, in a real KWin: a panel appearing and going
 // (tools/testpanel.qml reserves screen space the way a desktop panel does), and the

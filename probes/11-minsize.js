@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // What happens when a script asks for less than a window's minimum size?
 // Expects a window titled B with minimum size 1200x300.

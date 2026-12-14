@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Virtual desktops and activities: what a script sees when windows and the user move.
 // Expects windows titled A and B.

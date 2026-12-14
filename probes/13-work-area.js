@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // What does a script see when the work area changes because a panel appears or goes?
 // Expects windows A (left half) and M (maximized); a panel is started and stopped by the

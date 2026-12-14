@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Relationship model: which windows are paired and which are stacked. Knows nothing
 // about KWin or geometry in pixels; windows are opaque string ids.

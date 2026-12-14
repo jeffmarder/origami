@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // What the user does with the pointer, in a real KWin: dragging the divider of a pair and
 // dragging a member away. Input is injected with tools/input.

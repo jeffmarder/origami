@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // A stand-in for a desktop panel: a layer-shell surface that reserves screen space.
 //   qml6 tools/testpanel.qml -- EDGE SIZE        EDGE is top, bottom, left or right

@@ -1,3 +1,5 @@
+<img src="assets/icon.svg" alt="" width="96" align="right">
+
 # Origami
 
 A KWin script for KDE Plasma 6 on Wayland. It is an experiment in window management
@@ -6,8 +8,12 @@ works out the geometry.
 
 It is not a tiling window manager. Nothing is arranged unless you ask for it.
 
-Status: early. It has automated tests against a real KWin, and has not yet been used
-day to day.
+Status: early. It has automated tests against a real KWin and is in daily use on one
+machine.
+
+![A terminal and a document viewer stacked in tabs on the left, paired with an editor on the right](assets/stack.png)
+
+![The chooser: the windows the active one can be paired with](assets/chooser.png)
 
 ## What it does
 
@@ -49,7 +55,12 @@ applications.
 - One half of a pair can hold a stack: an editor on one side, and a browser, a terminal
   and the documentation sharing the other. Dragging the edge resizes every window of
   the stack.
-- A stack on its own moves, resizes and maximizes as one. It can be paired as a whole.
+- A stack on its own moves and resizes as one. It can be paired as a whole.
+- Stacking onto a maximized window gives a stack that fills the screen: its windows
+  take the working area under the strip of tabs. They are not maximized in KWin's
+  sense, because a maximized window leaves no room for the strip. Maximizing the showing
+  window by hand covers the strip until it is restored. Dragging a window out by its
+  title bar takes it out of the stack.
 - Closing the window that shows brings up the one used before it. A stack left with one
   window is an ordinary window again.
 - Taking a window out of a stack, with the shortcut or by dragging it out of a pair,
@@ -58,8 +69,9 @@ applications.
 The strip of tabs is a window of the script's own, and KWin shows such windows above
 all application windows. So the strip is taken away while another window covers its
 place, and while the edge of its pair is being dragged. In a pair the strip takes the
-top 30 pixels of the stack's half. A stack on its own has the strip above it when there
-is room there; a maximized stack has no strip.
+top 30 pixels of the stack's half, and for a stack that fills the screen the top 30
+pixels of the working area. A stack that floats has the strip above it when there is
+room there.
 
 **A pair in Alt+Tab.** Optional. With the switcher layout in `switcher/` and the
 `pairSwitcher` setting, a pair takes one entry in the window switcher, drawn with both
@@ -241,8 +253,10 @@ A change to `focus` or `floatClasses` applies to windows opened afterwards. A ch
   pair it keeps the half's shape.
 - Only side-by-side pairs can be created; the code also handles one above the other, but
   nothing asks for it yet.
-- A maximized stack has no strip of tabs, and neither has one on its own at the top of
-  the screen. The shortcuts for next and previous still work there.
+- A floating stack at the very top of the screen has no strip of tabs. The shortcuts for
+  next and previous still work there.
+- A window in a stack that keeps changing its own size is put back each time, without
+  the limit of three tries that a pair has.
 - A stack cannot be made or changed with the mouse yet, apart from clicking its tabs and
   dragging a window out of a pair.
 - With `pairSwitcher` on, only the showing window of a stack is in the window switcher.
@@ -295,6 +309,7 @@ directories. It does not touch the desktop session it is started from.
 - `tools/probe script.js` runs a KWin script in it and prints what the script printed.
 - `tools/input` moves and clicks the pointer and presses keys in it, through KWin's
   emulated-input interface.
+- `tools/readme-screenshots.mjs` takes the pictures at the top of this file.
 - `tools/screenshot file.png` saves a picture of its screen. The switcher test does not
   judge what the layout draws; a screenshot looked at by a person does.
 - `tools/testwindow.qml`, `tools/testdialog.qml`, `tools/testpanel.qml` and
@@ -306,4 +321,8 @@ behaves, kept as a record of what was checked.
 
 ## Licence
 
-GPL-2.0-or-later. See `LICENSES/GPL-2.0-or-later.txt`.
+Copyright 2026 Jeff Marder.
+
+GPL-2.0-or-later: version 2 of the GNU General Public License, or any later version.
+See `LICENSE`. The switcher layout is based on KWin's Thumbnail Grid layout; its authors
+are named in that file. The icon in `assets/` is CC0-1.0.

@@ -6,6 +6,7 @@
  SPDX-FileCopyrightText: 2020 Chris Holland <zrenfire@gmail.com>
  SPDX-FileCopyrightText: 2023 Nate Graham <nate@kde.org>
 
+ SPDX-FileCopyrightText: 2026 Jeff Marder
  SPDX-License-Identifier: GPL-2.0-or-later
  */
 

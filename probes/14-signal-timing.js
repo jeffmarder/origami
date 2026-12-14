@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Which signals does a script receive before its own write returns, and which later?
 // Expects windows titled A and B.

@@ -3,8 +3,8 @@
     "KPlugin": {
         "Id": "origami",
         "Name": "Origami",
-        "Description": "Pair windows side by side and keep them together (technical spike)",
-        "Version": "0.0.1",
+        "Description": "Pair windows side by side and stack them in tabs. Nothing is arranged unless you ask.",
+        "Version": "0.1",
         "License": "GPL-2.0-or-later"
     },
     "X-Plasma-API": "declarativescript",

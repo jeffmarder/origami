@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Which windows exist, and which properties tell ordinary application windows apart?
 for (const w of workspace.windowList()) {

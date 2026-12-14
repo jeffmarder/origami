@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // State the script shares with the window switcher layout (switcher/ in the repository).
 // KWin runs both in one QML engine, and a module is loaded once per engine, so the two

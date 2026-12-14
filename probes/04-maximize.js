@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Maximize and fullscreen: what changes, what is signalled, what is restored?
 // Expects a window titled A.

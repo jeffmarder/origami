@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 Jeff Marder
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Runs inside tools/sandbox before KWin starts: installs the script and the switcher
 # layout and the chooser effect into the sandbox's own data directory and turns them on.

@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // A pair in the window switcher, in a real KWin with the script and the Origami switcher
 // layout installed as packages (test/switcher/setup.sh). Alt+Tab is pressed through

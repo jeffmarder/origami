@@ -1,3 +1,4 @@
+// SPDX-FileCopyrightText: 2026 Jeff Marder
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Focus: which new windows open maximized. The answer comes from a list of window
 // classes the user can read and change, not from guessing by size or type.
