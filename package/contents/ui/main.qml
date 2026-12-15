@@ -5,7 +5,7 @@ import QtQuick.Window
 import org.kde.kirigami as Kirigami
 import org.kde.kwin
 import "../code/controller.mjs" as Origami
-import "../code/focus.mjs" as Focus
+import "../code/settings.mjs" as Settings
 import "../code/shared.mjs" as Shared
 
 Item {
@@ -32,8 +32,6 @@ Item {
     }
 
     // Settings live in kwinrc, group [Script-origami]:
-    //   focus         true or false: open ordinary application windows maximized
-    //   floatClasses  window classes to leave floating, separated by commas or spaces
     //   pairSwitcher  true or false: a pair takes one entry in the window switcher; meant
     //                 for the "Origami" switcher layout, which draws both members
     //   pairHighlight true or false: that layout highlights both members of a selected pair
@@ -41,9 +39,7 @@ Item {
     //   dragDrop      true or false: a window dragged onto another and held there can be
     //                 dropped to pair or stack the two
     function readConfig() {
-        return Focus.makeConfig({
-            focus: KWin.readConfig("focus", true),
-            floatClasses: KWin.readConfig("floatClasses", Focus.DEFAULT_FLOAT_CLASSES.join(", ")),
+        return Settings.makeConfig({
             pairSwitcher: KWin.readConfig("pairSwitcher", true),
             pairHighlight: KWin.readConfig("pairHighlight", true),
             pairChooser: KWin.readConfig("pairChooser", true),

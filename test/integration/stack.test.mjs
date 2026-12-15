@@ -18,7 +18,7 @@ after(async () => {
 });
 
 test("stack lifecycle in the sandbox compositor", async t => {
-    await kwin.configure({ focus: false });
+    await kwin.configure({});
     await kwin.loadOrigami();
     await kwin.open("A");
     await kwin.open("B");

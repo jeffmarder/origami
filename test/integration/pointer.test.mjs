@@ -16,7 +16,7 @@ after(async () => {
 });
 
 test("pointer interaction with a pair", async t => {
-    await kwin.configure({ focus: false }); // these steps place windows by hand
+    await kwin.configure({});
     await kwin.loadOrigami();
     await kwin.open("P");
     await kwin.open("Q");

@@ -20,7 +20,7 @@ const byClass = (cls, body) => kwin.evalInKWin(
     `const w = workspace.windowList().find(w => w.normalWindow && w.resourceClass.indexOf(${JSON.stringify(cls)}) >= 0); ${body}`, 400);
 const activate = cls => byClass(cls, "workspace.activeWindow = w;");
 
-await kwin.configure({ focus: true, pairChooser: true, pairSwitcher: true });
+await kwin.configure({ pairChooser: true, pairSwitcher: true });
 await kwin.start("kate", "kate", "-n", join(root, "package/contents/code/model.mjs"));
 await kwin.start("konsole", "konsole", "--workdir", "/usr/share", "-e", "env", "PS1=$ ", "bash", "--norc", "--noprofile");
 await kwin.start("okular", "okular", join(root, "LICENSES/GPL-2.0-or-later.txt"));

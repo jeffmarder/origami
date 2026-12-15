@@ -28,7 +28,7 @@ async function offered() {
 const drag = (x, y, tx, ty, rest) => kwin.input("move", x, y, "down", "glide", tx, ty, ...(rest ? ["sleep", 0.9] : []), "up");
 
 test("dragging a window onto another in the sandbox compositor", async t => {
-    await kwin.configure({ focus: false });
+    await kwin.configure({});
     await kwin.loadOrigami();
     await kwin.open("A");
     await kwin.open("B");

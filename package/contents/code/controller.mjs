@@ -6,7 +6,7 @@
 
 import { Model } from "./model.mjs";
 import { resolvePair, ratioFromMember, rect, sameRect } from "./layout.mjs";
-import { classMatches, makeConfig } from "./focus.mjs";
+import { makeConfig } from "./settings.mjs";
 
 // How often a member that changed its own size is put back before it is left alone.
 const MAX_PUT_BACK = 3;
@@ -21,13 +21,13 @@ export const DROP_HOVER_MS = 350;
 export const STRIP_HEIGHT = 30;
 
 export class Controller {
-    // `config` is what makeConfig() returns. Without one, Focus is off.
+    // `config` is what makeConfig() returns.
     // `defer` runs a function once the compositor has finished what it is doing now.
     // `registry` is the object shared with the window switcher layout (shared.mjs).
     // `after` runs a function after some milliseconds and returns a function that
     // cancels it. Without one nothing is ever run, and dropping a window on another
     // does nothing.
-    constructor({ workspace, maximizeArea, log = () => {}, config = makeConfig({ focus: false }), defer = f => f(),
+    constructor({ workspace, maximizeArea, log = () => {}, config = makeConfig(), defer = f => f(),
         registry = { entries: {}, strips: [] }, after = () => () => {} }) {
         this.after = after;
         this.drag = null; // { window, candidate, shown, cancel } while a window is dragged
@@ -262,6 +262,9 @@ export class Controller {
             this.linkWindow(w);
         }
         const stack = this.model.stack(id(joining), id(onto));
+        if (!pair && stack.members.length === 2) {
+            stack.fill = true; // a new stack fills the working area, like a new pair
+        }
         this.log(`stack ${stack.id}: ${joining.caption} joined ${onto.caption}`);
         this.afterTopChange(stack, old, joining, pair);
         return true;
@@ -389,10 +392,7 @@ export class Controller {
         if (!before || w.deleted || w.maximizeMode !== 0 || w.fullScreen) {
             return;
         }
-        // A window Focus would open maximized goes back to maximized, whatever shape it
-        // had before: that shape is often the half left over from an earlier pair. It
-        // becomes the geometry the window un-maximizes to.
-        if (before.maximized || this.focusApplies(w)) {
+        if (before.maximized) {
             this.expand(w, before);
         } else if (before.geometry) {
             w.frameGeometry = before.geometry;
@@ -663,7 +663,7 @@ export class Controller {
                 this.unlinkWindow(top);
                 this.forget(top);
                 if (stack.fill) {
-                    this.expand(top, topBefore); // on its own it is maximized again
+                    this.restore(top, topBefore); // on its own it is as it was before
                 }
             } else if (!top.deleted && top.skipSwitcher && !this.config.pairSwitcher) {
                 top.skipSwitcher = false;
@@ -679,7 +679,7 @@ export class Controller {
         const stack = this.model.stackOf(id(w));
         const before = this.dropFromStack(w, { closed: false });
         this.log(`stack ${stack.id}: ${w.caption} left`);
-        if (w.maximizeMode !== 0 && before && !before.maximized && !this.focusApplies(w)) {
+        if (w.maximizeMode !== 0 && before && !before.maximized) {
             // It was showing a maximized place; on its own it floated.
             w.setMaximize(false, false);
             if (before.geometry) {
@@ -829,19 +829,6 @@ export class Controller {
             && w.moveable && w.resizeable && !w.fullScreen && !w.deleted;
     }
 
-    // Focus: an ordinary application window opens maximized, unless its class is on the
-    // float list. A window that already arrives maximized, fullscreen or minimized was
-    // put that way by the application or a window rule and is left alone.
-    wantsFocus(w) {
-        return this.eligible(w) && this.focusApplies(w) && w.maximizeMode === 0 && !w.minimized;
-    }
-
-    // Is this a window whose normal state, under the current settings, is maximized?
-    focusApplies(w) {
-        return this.config.focus && w.maximizable
-            && !classMatches(this.config.floatClasses, w.resourceClass);
-    }
-
     // Every ordinary window is watched for being maximized, so that the geometry it
     // floated at is known later. A script cannot read KWin's own restore geometry.
     watch(w) {
@@ -871,10 +858,6 @@ export class Controller {
     onAdded(w) {
         this.refreshStrips();
         this.watch(w);
-        if (this.wantsFocus(w)) {
-            this.log(`focus: maximizing ${w.caption} (${w.resourceClass})`);
-            w.setMaximize(true, true);
-        }
     }
 
     noteActivated(w) {
@@ -1097,7 +1080,8 @@ export class Controller {
             place = rect(this.workspace.clientArea(this.maximizeArea, target));
         } else if (pair && pair.places && pair.places[id(target)]) {
             place = pair.places[id(target)];
-        } else if (stack && (stack.fill || target.maximizeMode === MAXIMIZE_FULL) || target.maximizeMode === MAXIMIZE_FULL) {
+        } else if (!stack || stack.fill || target.maximizeMode === MAXIMIZE_FULL) {
+            // A new stack fills the working area, and so does one that fills it already.
             place = rect(this.workspace.clientArea(this.maximizeArea, target));
         }
         return { kind: "stack", target, place };

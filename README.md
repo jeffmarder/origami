@@ -7,11 +7,11 @@ Window pairs and tabbed stacks for KDE Plasma 6 on Wayland, as a KWin script.
 Origami keeps the desktop you already know and adds two things to it. The way of
 working it is built for:
 
-1. **One thing on screen at a time.** An application opens maximized. Most of the time
-   that is all there is to it.
+1. **Your windows are yours.** They open where and how they always did, maximized or
+   not. The script arranges nothing by itself.
 2. **Alt+Tab moves between things.** Usually a thing is one window, as it always was.
 3. **Now and then, two windows belong together.** Dragging one onto the side of the
-   other, or one shortcut, puts them side by side as a pair. From then on the pair is one thing: Alt+Tab shows it as one entry, going
+   other, or one shortcut, puts them side by side as a pair that fills the screen. From then on the pair is one thing: Alt+Tab shows it as one entry, going
    to one window brings up both, and dragging the edge between them resizes both.
 4. **Or several windows share a place.** Dragging a window onto the middle of another,
    or another shortcut, stacks it onto the other,
@@ -27,14 +27,9 @@ no layouts to learn, and an arrangement never holds more than a pair of places.
 Status: early. It has automated tests against a real KWin and is in daily use on one
 machine.
 
-![A 54-second demo: pairing two windows, resizing the pair, stacking a third window in tabs, Alt+Tab, taking a window out, a full-screen stack](assets/demo.gif)
+![A one-minute demo: pairing two windows, resizing the pair, stacking a third window in tabs, Alt+Tab, taking a window out, a full-screen stack, and pairing by dragging with the mouse](assets/demo.gif)
 
 ## What it does
-
-**Focus.** An ordinary application window opens maximized. Applications on a float list
-(file manager, calculator and similar) open as normal floating windows. Dialogs and
-fixed-size windows are left alone, and so is any window that was already open when the
-script started.
 
 **Pair.** Two windows can be paired side by side with a shortcut. With the chooser
 installed the shortcut shows the windows the active one can be paired with and you pick
@@ -55,13 +50,14 @@ one thing:
 - A member whose application changes the window's size by itself is put back in its
   place. After three tries in a row it is left alone.
 
-Separating a pair puts both windows back as they were: maximized if Focus applies to
-them, at their earlier place otherwise. The script never closes a window.
+Separating a pair puts both windows back as they were: maximized if they were, at their
+earlier place otherwise. The script never closes a window, and never maximizes one that
+is not part of a pair or a stack you made.
 
 **Stack.** Several windows can share one place, with one of them showing, the way tabs
-share a browser window. A shortcut stacks the active window with another: it takes that
-window's place and shows on top. The windows stay separate windows of their own
-applications.
+share a browser window. A shortcut stacks the active window with another: the two fill
+the screen, the active one showing. Stacked onto one half of a pair, it shares that
+half. The windows stay separate windows of their own applications.
 
 - A stack shows a strip of tabs above it, one tab per window. Click a tab to show that
   window; the cross on a tab, or a middle click, closes the window.
@@ -69,12 +65,13 @@ applications.
 - One half of a pair can hold a stack: an editor on one side, and a browser, a terminal
   and the documentation sharing the other. Dragging the edge resizes every window of
   the stack.
-- A stack on its own moves and resizes as one. It can be paired as a whole.
-- Stacking onto a maximized window gives a stack that fills the screen: its windows
-  take the working area under the strip of tabs. They are not maximized in KWin's
-  sense, because a maximized window leaves no room for the strip. Maximizing the showing
-  window by hand covers the strip until it is restored. Dragging a window out by its
-  title bar takes it out of the stack.
+- A stack on its own fills the screen: its windows take the working area under the
+  strip of tabs. They are not maximized in KWin's sense, because a maximized window
+  leaves no room for the strip. Maximizing the showing window by hand covers the strip
+  until it is restored. Dragging a window out by its title bar takes it out of the
+  stack.
+- Resizing such a stack by a window edge makes it float: it then moves and resizes as
+  one. It can be paired as a whole.
 - Closing the window that shows brings up the one used before it. A stack left with one
   window is an ordinary window again.
 - Taking a window out of a stack, with the shortcut or by dragging it out of a pair,
@@ -256,28 +253,12 @@ Settings are in `kwinrc`, group `[Script-origami]`. There is no settings page ye
 
 | Key | Default | Meaning |
 |---|---|---|
-| `focus` | `true` | Open ordinary application windows maximized |
-| `floatClasses` | see below | Window classes that open floating, separated by commas or spaces |
 | `pairSwitcher` | `true` | A pair or a stack takes one entry in the window switcher; meant for the Origami switcher layout |
 | `pairHighlight` | `true` | The Origami switcher layout highlights both members of a selected pair |
 | `pairChooser` | `true` | The pair shortcut opens the chooser, if the Origami Chooser effect is running |
 | `dragDrop` | `true` | A window dragged onto another and held there can be dropped to pair or stack the two |
 
-Default float list: `dolphin, kcalc, systemsettings, spectacle, yakuake, krunner,
-plasmashell, polkit-kde-authentication-agent-1, xwaylandvideobridge,
-org.freedesktop.impl.portal.desktop.kde` (the last is the file dialog Plasma shows for
-other applications).
-
-An entry matches a window class equal to it, or ending in a dot followed by it, so
-`dolphin` covers `org.kde.dolphin`. Matching ignores case.
-
-```sh
-kwriteconfig6 --file kwinrc --group Script-origami --key floatClasses "dolphin, kcalc, mpv"
-qdbus6 org.kde.KWin /KWin reconfigure
-```
-
-A change to `focus` or `floatClasses` applies to windows opened afterwards. A change to
-`pairSwitcher` applies at once.
+A change applies at once.
 
 ## Known gaps
 
@@ -298,8 +279,6 @@ A change to `focus` or `floatClasses` applies to windows opened afterwards. A ch
   been looked at.
 - Not tested: KDE Activities, XWayland applications, fractional scaling, the lock screen,
   applications that are slow to resize.
-- Whether a new window shows at its floating size for a moment before Focus maximizes it
-  has not been looked at.
 
 ## How it is built
 
@@ -307,7 +286,7 @@ A change to `focus` or `floatClasses` applies to windows opened afterwards. A ch
 
 - `contents/code/model.mjs`: which windows are paired. No KWin, no pixels.
 - `contents/code/layout.mjs`: two rectangles from an area, a ratio and minimum sizes.
-- `contents/code/focus.mjs`: the float list and the settings.
+- `contents/code/settings.mjs`: the settings.
 - `contents/code/shared.mjs`: the record of pairs that the switcher layout reads.
 - `contents/code/controller.mjs`: connects the above to KWin's scripting API.
 - `contents/ui/main.qml`: shortcuts, settings, start and stop.

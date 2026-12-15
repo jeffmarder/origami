@@ -31,13 +31,13 @@ const activate = cls => byClass(cls, "workspace.activeWindow = w;");
 const key = (...codes) => kwin.input(...codes.flatMap(c => ["keydown", c, "keyup", c, "sleep", 0.5]));
 const ENTER = 28, RIGHT = 106, ALT = 56, TAB = 15;
 
-await kwin.configure({ focus: true, pairChooser: true, pairSwitcher: true });
+await kwin.configure({ pairChooser: true, pairSwitcher: true });
 await kwin.input("move", W / 2, H / 2);
 await kwin.start("kate", "kate", "-n", join(root, "package/contents/code/model.mjs"));
 const recorder = spawn(join(root, "tools/record"), ["capture", dir], { stdio: "inherit" });
 await sleep(1500);
 
-await say("Windows open maximized, as they always did", 1);
+await say("Your windows open as they always did", 1);
 await kwin.start("konsole", "konsole", "--workdir", "/usr/share", "-e", "env", "PS1=$ ", "bash", "--norc", "--noprofile");
 await kwin.start("okular", "okular", join(root, "LICENSES/GPL-2.0-or-later.txt"));
 await sleep(600);
@@ -47,7 +47,7 @@ await say("Meta+Alt+J: pair this window with another", 0.6);
 await kwin.shortcut("OrigamiPair");
 await sleep(1500);
 await key(RIGHT, ENTER); // the viewer was used last and is first; the terminal is next
-await say("The two are side by side and stay together", 1.8);
+await say("The two fill the screen side by side, and stay together", 1.8);
 
 await say("Drag the edge between them: both resize");
 await kwin.input("glide", W / 2, 400, "sleep", 0.3, "down", "glide", 520, 400, "sleep", 0.5, "glide", 700, 400, "sleep", 0.3, "up");
@@ -81,7 +81,7 @@ await kwin.input("keydown", ALT, "keydown", TAB, "keyup", TAB, "sleep", 2.2, "ke
 await sleep(1200);
 await kwin.close("kcalc");
 
-await say("Meta+Alt+U: take the window out of its stack. It is maximized again", 0.6);
+await say("Meta+Alt+U: take the window out of its stack. It goes back to where it was", 0.6);
 await kwin.shortcut("OrigamiUnpair");
 await sleep(1800);
 
@@ -91,7 +91,7 @@ await kwin.close("kate");
 await sleep(1800);
 
 await activate("okular");
-await say("Maximized windows can be stacked too", 0.8);
+await say("Two windows stacked on their own fill the screen under their tabs", 0.8);
 await kwin.shortcut("OrigamiStack");
 await sleep(1500);
 await key(ENTER); // the terminal is the only other window
@@ -102,7 +102,14 @@ await sleep(1500);
 
 await say("Meta+Alt+Backspace: everything back as it was", 0.6);
 await kwin.shortcut("OrigamiDissolveAll");
-await sleep(2000);
+await sleep(1800);
+
+// The same with the mouse. Whatever is on top is taken by its title bar.
+await say("With the mouse: drag a window over another and hold still", 0.6);
+await kwin.input("glide", W / 2, 12, "sleep", 0.3, "down", "glide", W / 2, 180, "glide", 220, 380, "sleep", 1.8, "up");
+await say("Dropped on the left third: a pair. The middle would stack", 2.2);
+await kwin.shortcut("OrigamiDissolveAll");
+await say("", 0.8);
 captions.push([Date.now() / 1000, ""]);
 
 recorder.kill("SIGTERM");

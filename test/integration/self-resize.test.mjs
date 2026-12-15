@@ -17,7 +17,7 @@ after(async () => {
 });
 
 test("a member that resizes itself", async t => {
-    await kwin.configure({ focus: false });
+    await kwin.configure({});
     await kwin.loadOrigami();
     await kwin.open("A");
     // R makes itself 1900x1000 four seconds after it starts.

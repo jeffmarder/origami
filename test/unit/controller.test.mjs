@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Controller } from "../../package/contents/code/controller.mjs";
 import { FakeWorkspace } from "./fakes.mjs";
-import { makeConfig } from "../../package/contents/code/focus.mjs";
+import { makeConfig } from "../../package/contents/code/settings.mjs";
 
 const LEFT = { x: 0, y: 0, width: 960, height: 1080 };
 const RIGHT = { x: 960, y: 0, width: 960, height: 1080 };
@@ -432,70 +432,36 @@ test("windows already open when the script starts can be paired", () => {
     assert.deepEqual(b.frameGeometry, RIGHT);
 });
 
-// --- Focus -------------------------------------------------------------------------
+// --- Maximized windows ---------------------------------------------------------------
 
-function focused(config = {}) {
+// A user who keeps their windows maximized: every window opened here is maximized at
+// once, by hand as far as the script is concerned. A window given a class stays floating.
+function focused() {
     const ws = new FakeWorkspace();
-    const c = new Controller({ workspace: ws, maximizeArea: 2, config: makeConfig(config) });
+    const c = new Controller({ workspace: ws, maximizeArea: 2, config: makeConfig() });
     c.start();
+    const open = ws.open.bind(ws);
+    ws.open = (caption, geometry, props = {}) => {
+        const w = open(caption, geometry, props);
+        if (!props.resourceClass) {
+            w.setMaximize(true, true);
+        }
+        return w;
+    };
     return { ws, c };
 }
 
-test("with Focus on, an ordinary new window opens maximized", () => {
-    const { ws } = focused();
-    const a = ws.open("A", { x: 100, y: 100, width: 640, height: 480 });
-    assert.equal(a.maximizeMode, 3);
-    assert.deepEqual(a.frameGeometry, FULL);
-    a.setMaximize(false, false);
-    assert.deepEqual(a.frameGeometry, { x: 100, y: 100, width: 640, height: 480 }, "it un-maximizes to the size it opened with");
-});
-
-test("a window whose class is on the float list is left alone", () => {
-    const { ws } = focused();
-    const d = ws.open("Dolphin", undefined, { resourceClass: "org.kde.dolphin" });
-    assert.equal(d.maximizeMode, 0);
-    assert.equal(d.sets, 0);
-});
-
-test("dialogs, fixed-size windows and the compositor's own surfaces are left alone", () => {
-    const { ws } = focused();
-    for (const props of [{ transient: true }, { maximizable: false }, { resizeable: false },
-        { pid: -1 }, { specialWindow: true }, { normalWindow: false }]) {
-        assert.equal(ws.open("w", undefined, props).maximizeMode, 0, JSON.stringify(props));
-    }
-});
-
-test("a window that arrives fullscreen or minimized is left alone", () => {
-    const { ws } = focused();
-    assert.equal(ws.open("F", undefined, { fullScreen: true }).maximizeMode, 0);
-    assert.equal(ws.open("M", undefined, { minimized: true }).maximizeMode, 0);
-});
-
-test("windows already open when the script starts are not maximized", () => {
+test("the script does not maximize a window that opens", () => {
     const ws = new FakeWorkspace();
-    const a = ws.open("A");
-    new Controller({ workspace: ws, maximizeArea: 2, config: makeConfig() }).start();
+    const c = new Controller({ workspace: ws, maximizeArea: 2, config: makeConfig() });
+    c.start();
+    const a = ws.open("A", { x: 100, y: 100, width: 640, height: 480 });
     assert.equal(a.maximizeMode, 0);
-});
-
-test("with Focus off nothing is maximized", () => {
-    const { ws } = focused({ focus: false });
-    assert.equal(ws.open("A").maximizeMode, 0);
-});
-
-test("a settings change applies to windows opened afterwards only", () => {
-    const { ws, c } = focused();
-    const a = ws.open("A");
-    c.setConfig(makeConfig({ floatClasses: "org.example.app" }));
-    const b = ws.open("B");
-    assert.equal(a.maximizeMode, 3);
-    assert.equal(b.maximizeMode, 0);
-    c.setConfig(makeConfig({ focus: false, floatClasses: "" }));
-    assert.equal(ws.open("C").maximizeMode, 0);
+    assert.equal(a.sets, 0);
 });
 
 test("a new maximized window opens over a pair without disturbing it", () => {
-    const { ws, c } = focused({ floatClasses: "floaty" });
+    const { ws, c } = focused();
     const a = ws.open("A", { x: 0, y: 0, width: 600, height: 400 }, { resourceClass: "floaty" });
     const b = ws.open("B", { x: 700, y: 0, width: 600, height: 400 }, { resourceClass: "floaty" });
     c.pairActive();
@@ -510,7 +476,7 @@ test("a new maximized window opens over a pair without disturbing it", () => {
     assert.equal(ws.order, "C < B < A");
 });
 
-test("two windows that Focus maximized can be paired and go back to maximized", () => {
+test("two maximized windows can be paired and go back to maximized", () => {
     const { ws, c } = focused();
     const a = ws.open("A", { x: 100, y: 100, width: 640, height: 480 });
     const b = ws.open("B", { x: 300, y: 100, width: 640, height: 480 });
@@ -673,13 +639,13 @@ test("a re-layout that is still waiting is dropped when the pair goes away", () 
     assert.equal(a.sets + b.sets, sets);
 });
 
-// --- Separating under Focus --------------------------------------------------------
+// --- Separating maximized windows --------------------------------------------------------
 
 // Reported from the first live trial: after dragging a member out of a pair and pairing
 // the two again, "separate" maximized one window and left the other at half width.
 // The dragged-out window had kept its half-pair shape, and that was restored as its
 // state from before the pair.
-test("with Focus on, separating maximizes both members whatever shape they had", () => {
+test("separating puts each member back as it was when it was paired", () => {
     const { ws, c } = focused();
     const konsole = ws.open("Konsole", { x: 100, y: 100, width: 800, height: 500 });
     const kate = ws.open("Kate", { x: 200, y: 150, width: 900, height: 600 });
@@ -690,21 +656,23 @@ test("with Focus on, separating maximizes both members whatever shape they had",
     ws.activate(kate);
     c.pairActive();
     c.unpairActive();
-    assert.equal(konsole.maximizeMode, 3);
-    assert.equal(kate.maximizeMode, 3);
+    assert.equal(konsole.maximizeMode, 3, "it was maximized when the second pair was made");
+    assert.equal(kate.maximizeMode, 0, "it floated");
+    assert.deepEqual([kate.frameGeometry.width, kate.frameGeometry.height], [900, 600]);
 });
 
-test("with Focus on, dissolve all maximizes every member", () => {
+test("dissolve all puts every window back: maximized if it was, else where it floated", () => {
     const { ws, c } = focused();
     const ws4 = ["A", "B", "C", "D"].map((n, i) => ws.open(n, { x: 100 * i, y: 50, width: 700, height: 500 }));
-    for (const w of ws4) {
-        w.setMaximize(false, false); // the user had un-maximized them all
+    for (const w of ws4.slice(2)) {
+        w.setMaximize(false, false); // the user had un-maximized these two
     }
     ws.activate(ws4[0]); ws.activate(ws4[1]); c.pairActive();
     ws.activate(ws4[2]); ws.activate(ws4[3]); c.pairActive();
     assert.equal(c.model.pairs.length, 2);
     c.dissolveAll();
-    assert.deepEqual(ws4.map(w => w.maximizeMode), [3, 3, 3, 3]);
+    assert.deepEqual(ws4.map(w => w.maximizeMode), [3, 3, 0, 0]);
+    assert.deepEqual(ws4[3].frameGeometry, { x: 300, y: 50, width: 700, height: 500 });
 });
 
 test("a separated window un-maximizes to where it was before the pair", () => {
@@ -721,7 +689,7 @@ test("a separated window un-maximizes to where it was before the pair", () => {
     assert.deepEqual(b.frameGeometry, { x: 200, y: 150, width: 900, height: 600 });
 });
 
-test("a separated window on the float list goes back to its place, not maximized", () => {
+test("a separated window that floated goes back to its place, not maximized", () => {
     const { ws, c } = focused();
     const d = ws.open("Dolphin", { x: 100, y: 100, width: 800, height: 500 }, { resourceClass: "org.kde.dolphin" });
     const a = ws.open("A", { x: 200, y: 150, width: 900, height: 600 });
@@ -734,7 +702,7 @@ test("a separated window on the float list goes back to its place, not maximized
 
 // --- Floating geometry -------------------------------------------------------------
 
-test("a Focus-maximized window dragged out of a pair gets its floating size back", () => {
+test("a maximized window dragged out of a pair gets its floating size back", () => {
     const { ws, c } = focused();
     const a = ws.open("A", { x: 100, y: 100, width: 800, height: 500 });
     const b = ws.open("B", { x: 200, y: 150, width: 900, height: 600 });
@@ -784,7 +752,7 @@ test("stopping stops watching every window", () => {
 
 // --- A pair in the window switcher ---------------------------------------------------
 
-function switching(config = { pairSwitcher: true, focus: false }) {
+function switching(config = { pairSwitcher: true }) {
     const ws = new FakeWorkspace();
     const registry = { entries: {} };
     const c = new Controller({ workspace: ws, maximizeArea: 2, config: makeConfig(config), registry });
@@ -815,13 +783,13 @@ test("a pair takes one switcher entry: the member used last", () => {
 });
 
 test("without the setting no window is hidden from the switcher", () => {
-    const { ws, c, a, b, registry } = switching({ pairSwitcher: false, focus: false });
+    const { ws, c, a, b, registry } = switching({ pairSwitcher: false });
     ws.activate(a);
     assert.deepEqual([a.skipSwitcher, b.skipSwitcher], [false, false]);
     assert.deepEqual(registry.entries, {}, "and the layout draws them as two windows");
-    c.setConfig(makeConfig({ pairSwitcher: true, focus: false }));
+    c.setConfig(makeConfig({ pairSwitcher: true }));
     assert.deepEqual([a.skipSwitcher, b.skipSwitcher], [false, true], "switching it on applies to existing pairs");
-    c.setConfig(makeConfig({ pairSwitcher: false, focus: false }));
+    c.setConfig(makeConfig({ pairSwitcher: false }));
     assert.deepEqual([a.skipSwitcher, b.skipSwitcher], [false, false]);
 });
 
@@ -872,7 +840,7 @@ test("the switch shortcut does nothing for an unpaired window", () => {
 test("the layout is told whether to highlight both members", () => {
     const { c, registry } = switching();
     assert.equal(registry.highlight, true);
-    c.setConfig(makeConfig({ pairSwitcher: true, pairHighlight: false, focus: false }));
+    c.setConfig(makeConfig({ pairSwitcher: true, pairHighlight: false }));
     assert.equal(registry.highlight, false);
 });
 
@@ -924,7 +892,7 @@ test("a window that was maximized from the start ends in its half when paired", 
 
 // --- Choosing the partner ------------------------------------------------------------
 
-function choosing(config = { focus: false }) {
+function choosing(config = {}) {
     const ws = new FakeWorkspace();
     const shown = [];
     const registry = { entries: {}, chooser: { show: request => shown.push(request) } };
@@ -992,7 +960,7 @@ test("with no window to pair with the chooser does not open", () => {
 });
 
 test("with the setting off, or without the effect, the previous window is the partner", () => {
-    const off = choosing({ focus: false, pairChooser: false });
+    const off = choosing({ pairChooser: false });
     assert.equal(off.c.pairActive(), true);
     assert.equal(off.shown.length, 0);
     assert.equal(off.c.model.pairs.length, 1);
@@ -1084,7 +1052,8 @@ test("closing a member underneath changes nothing that shows", () => {
 });
 
 test("closing the other half leaves the stack with the whole area", () => {
-    const { ws, c, a, b, d } = stackedInPair();
+    const s0 = stackedInPair();
+    const { ws, c, a, b, d } = s0;
     ws.close(a);
     assert.equal(c.model.pairs.length, 0);
     assert.equal(c.model.stacks.length, 1);
@@ -1093,7 +1062,8 @@ test("closing the other half leaves the stack with the whole area", () => {
     assert.deepEqual(b.frameGeometry, FILL);
     assert.deepEqual(strips(c), [{ ...FILL_STRIP, tabs: "B C*" }]);
     ws.close(b);
-    assert.equal(d.maximizeMode, 3, "the last window is an ordinary maximized window");
+    assert.equal(d.maximizeMode, 0);
+    assert.deepEqual(d.frameGeometry, s0.cGeometry, "the last window is as it was before it was stacked");
 });
 
 test("taking a window out of a stack puts it back where it was", () => {
@@ -1144,14 +1114,18 @@ test("separating the pair leaves the stack together where its top goes", () => {
     assert.deepEqual(d.frameGeometry, b.frameGeometry);
 });
 
-test("two free windows stack in the place of the one stacked onto", () => {
+test("two free windows stacked fill the working area; resized by hand the stack floats", () => {
     const { ws, c } = setup();
     const a = ws.open("A", { x: 100, y: 100, width: 640, height: 480 });
     const b = ws.open("B", { x: 600, y: 200, width: 500, height: 300 });
     assert.equal(c.stackActive(), true);
-    assert.deepEqual(b.frameGeometry, { x: 100, y: 100, width: 640, height: 480 });
-    a.userMove(400, 50);
-    ws.activate(b);
+    assert.deepEqual([a.maximizeMode, b.maximizeMode], [0, 0]);
+    assert.deepEqual(b.frameGeometry, FILL);
+    assert.deepEqual(a.frameGeometry, FILL);
+    assert.deepEqual(strips(c), [{ ...FILL_STRIP, tabs: "A B*" }]);
+    b.userResize({ x: 100, y: 100, width: 800, height: 600 });
+    assert.deepEqual(a.frameGeometry, { x: 100, y: 100, width: 800, height: 600 });
+    b.userMove(400, 50);
     assert.deepEqual(b.frameGeometry, a.frameGeometry, "a floating stack moves as one");
     b.setMaximize(true, true);
     assert.equal(b.maximizeMode, 0, "maximized, it fills the area under its tabs instead");
@@ -1201,7 +1175,7 @@ test("stopping the script lets go of stacked windows", () => {
 test("with one switcher entry per arrangement, only the showing member of a stack is listed", () => {
     const ws = new FakeWorkspace();
     const registry = { entries: {}, highlight: true, chooser: null };
-    const c = new Controller({ workspace: ws, maximizeArea: 2, registry, config: makeConfig({ focus: false, pairSwitcher: true, pairChooser: false }) });
+    const c = new Controller({ workspace: ws, maximizeArea: 2, registry, config: makeConfig({ pairSwitcher: true, pairChooser: false }) });
     c.start();
     const a = ws.open("A", { x: 100, y: 100, width: 640, height: 480 });
     const b = ws.open("B", { x: 600, y: 200, width: 640, height: 480 });
@@ -1283,25 +1257,28 @@ test("no strip on another desktop, while maximized, or while the split is dragge
 test("a stack that floats has its strip above it when there is room", () => {
     const { ws, c } = setup();
     const a = ws.open("A", { x: 100, y: 100, width: 640, height: 480 });
-    ws.open("B", { x: 600, y: 200, width: 500, height: 300 });
+    const b = ws.open("B", { x: 600, y: 200, width: 500, height: 300 });
     c.stackActive();
+    b.userResize({ x: 100, y: 100, width: 640, height: 480 }); // resized by hand: it floats
     assert.deepEqual(strips(c), [{ x: 100, y: 70, width: 640, height: 30, tabs: "A B*" }]);
-    ws.activate(a);
-    a.userMove(400, 10);
+    b.userMove(400, 10);
     assert.deepEqual(strips(c), [], "no room above a window at the top of the screen");
 });
 
-test("with Focus on, stacking onto a half of a pair un-maximizes the window into it", () => {
+test("stacking a maximized window onto a half of a pair un-maximizes it into the half", () => {
     const ws = new FakeWorkspace();
     ws.deferred = [];
-    const c = new Controller({ workspace: ws, maximizeArea: 2, config: makeConfig({ focus: true, pairChooser: false }), defer: f => ws.deferred.push(f) });
+    const c = new Controller({ workspace: ws, maximizeArea: 2, config: makeConfig({ pairChooser: false }), defer: f => ws.deferred.push(f) });
     c.start();
     const a = ws.open("A");
     const b = ws.open("B");
+    a.setMaximize(true, true);
+    b.setMaximize(true, true);
     ws.flush();
     c.pairActive();
     ws.flush(); ws.flush();
     const d = ws.open("C");
+    d.setMaximize(true, true);
     ws.flush();
     assert.equal(d.maximizeMode, 3);
     c.stackActive();
@@ -1316,7 +1293,7 @@ test("with Focus on, stacking onto a half of a pair un-maximizes the window into
     assert.deepEqual(b.frameGeometry, RIGHT);
 });
 
-// Two maximized windows, as Focus leaves them, stacked.
+// Two maximized windows, stacked.
 function filled() {
     const s = setup();
     s.a = s.ws.open("A", { x: 100, y: 100, width: 640, height: 480 });
@@ -1401,7 +1378,7 @@ function dragging(config = {}) {
     let pending = null;
     const after = (ms, f) => { pending = f; return () => { if (pending === f) pending = null; }; };
     const c = new Controller({ workspace: ws, maximizeArea: 2, registry, after,
-        config: makeConfig({ focus: false, pairChooser: false, ...config }) });
+        config: makeConfig({ pairChooser: false, ...config }) });
     c.start();
     const rest = () => { const f = pending; pending = null; if (f) f(); return f !== null; };
     return { ws, c, registry, rest };
@@ -1452,9 +1429,10 @@ test("the right third pairs on the right, the middle stacks", () => {
     assert.deepEqual(s.a.frameGeometry, LEFT);
     s = twoFree();
     const shown = dragTo(s.ws, s.b, 550, 300, s.rest);
-    assert.deepEqual(shown, { kind: "stack", x: 100, y: 100, width: 900, height: 600 });
+    assert.deepEqual(shown, { kind: "stack", x: 0, y: 0, width: 1920, height: 1080 });
     assert.equal(s.c.model.stacks.length, 1);
-    assert.deepEqual(s.b.frameGeometry, s.a.frameGeometry);
+    assert.deepEqual(s.b.frameGeometry, FILL);
+    assert.deepEqual(s.a.frameGeometry, FILL);
 });
 
 test("moving on after the place showed takes it away; the drop is then a plain move", () => {

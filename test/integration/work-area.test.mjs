@@ -19,7 +19,7 @@ after(async () => {
 });
 
 test("a pair and its surroundings", async t => {
-    await kwin.configure({ focus: false });
+    await kwin.configure({});
     await kwin.loadOrigami();
     await kwin.open("A");
     await kwin.open("B");
