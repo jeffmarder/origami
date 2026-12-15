@@ -13,6 +13,10 @@ const MAX_PUT_BACK = 3;
 
 const MAXIMIZE_FULL = 3; // KWin::MaximizeFull
 
+// How long the pointer has to rest on a window, while another is dragged over it,
+// before the place to drop it is shown. Milliseconds.
+export const DROP_HOVER_MS = 350;
+
 // Height of the strip of tabs above a stack, in logical pixels.
 export const STRIP_HEIGHT = 30;
 
@@ -20,8 +24,13 @@ export class Controller {
     // `config` is what makeConfig() returns. Without one, Focus is off.
     // `defer` runs a function once the compositor has finished what it is doing now.
     // `registry` is the object shared with the window switcher layout (shared.mjs).
+    // `after` runs a function after some milliseconds and returns a function that
+    // cancels it. Without one nothing is ever run, and dropping a window on another
+    // does nothing.
     constructor({ workspace, maximizeArea, log = () => {}, config = makeConfig({ focus: false }), defer = f => f(),
-        registry = { entries: {}, strips: [] } }) {
+        registry = { entries: {}, strips: [] }, after = () => () => {} }) {
+        this.after = after;
+        this.drag = null; // { window, candidate, shown, cancel } while a window is dragged
         this.config = config;
         this.registry = registry;
         this.registry.highlight = config.pairHighlight;
@@ -86,6 +95,7 @@ export class Controller {
         this.requested.clear();
         this.unmaximizing.clear();
         this.history = [];
+        this.endDrag();
         this.publishStrips();
         this.log("stopped");
     }
@@ -142,7 +152,9 @@ export class Controller {
 
     // Pair two windows. Checked again here: with the chooser, time has passed since the
     // candidates were listed.
-    pair(active, other) {
+    // `side` puts `active` on the left or the right; without it the two keep the order
+    // they are in on the screen.
+    pair(active, other, side = null) {
         const ws = this.workspace;
         if (active.deleted || !this.eligible(active) || this.model.pairOf(id(active))
             || !this.candidatesFor(active).includes(other)) {
@@ -150,7 +162,8 @@ export class Controller {
             return false;
         }
         // Whichever is further left stays left; on a tie the earlier window goes left.
-        const [first, second] = centre(active) < centre(other) ? [active, other] : [other, active];
+        const activeFirst = side ? side === "left" : centre(active) < centre(other);
+        const [first, second] = activeFirst ? [active, other] : [other, active];
         for (const w of [first, second]) {
             this.manage(w);
             this.unmaximize(w);
@@ -825,6 +838,10 @@ export class Controller {
         // Any window may come to cover a strip of tabs, or stop covering it.
         this.connect(links, w.frameGeometryChanged, () => this.refreshStrips());
         this.connect(links, w.minimizedChanged, () => this.refreshStrips());
+        // Every ordinary window can be dragged onto another to pair or stack them.
+        this.connect(links, w.interactiveMoveResizeStarted, () => this.onMoveResizeStarted(w));
+        this.connect(links, w.interactiveMoveResizeStepped, g => this.onMoveResizeStepped(w, g));
+        this.connect(links, w.interactiveMoveResizeFinished, () => this.onMoveResizeFinished(w));
         this.watched.set(id(w), links);
     }
 
@@ -874,6 +891,12 @@ export class Controller {
         this.disconnect(this.watched.get(id(w)) ?? []);
         this.watched.delete(id(w));
         this.floating.delete(id(w));
+        this.interaction.delete(id(w));
+        this.requested.delete(id(w));
+        if (this.drag && (this.drag.window === w || (this.drag.shown && this.drag.shown.target === w)
+            || (this.drag.candidate && this.drag.candidate.target === w))) {
+            this.endDrag();
+        }
         if (this.model.stackOf(id(w))) {
             // The rest of the stack keeps the place, and with it the half of a pair.
             this.log(`${w.caption} closed, its stack shows the next window`);
@@ -905,6 +928,9 @@ export class Controller {
     // trails it, because it only changes once the client has drawn the new size, and it
     // is still behind when the drag ends. So the requested geometry is what counts.
     onMoveResizeStepped(w, geometry) {
+        if (this.interaction.get(id(w)) === "move") {
+            this.trackDrag(w);
+        }
         const pair = this.model.pairOf(id(w));
         if (!pair || pair.suspended) {
             return;
@@ -916,6 +942,176 @@ export class Controller {
     }
 
     onMoveResizeFinished(w) {
+        const mode = this.interaction.get(id(w));
+        const drop = this.drag && this.drag.window === w ? this.drag.shown : null;
+        this.endDrag();
+        // settleDrag leaves the window `w` is being dropped on as it is (see there).
+        this.dropping = mode === "move" ? drop : null;
+        this.kept = null;
+        this.settleDrag(w);
+        this.dropping = null;
+        if (mode === "move" && drop && !this.applyDrop(w, drop) && this.kept) {
+            // The drop came to nothing: the partner left behind takes the area after all.
+            this.before.delete(id(this.kept.window));
+            this.expand(this.kept.window, this.kept.before);
+        }
+        this.kept = null;
+    }
+
+    // --- dragging a window onto another ------------------------------------------
+    //
+    // A window dragged by its title bar over another, and held still there for a
+    // moment, is offered a place: the left or right third of the window underneath
+    // pairs the two with the dragged one on that side, the middle stacks it onto the
+    // other. The place is shown (registry.drop, drawn by main.qml) and taken if the
+    // window is dropped while it shows. A drag that does not rest is an ordinary move.
+
+    trackDrag(w) {
+        if (!this.config.dragDrop || !this.eligible(w)) {
+            return;
+        }
+        if (!this.drag || this.drag.window !== w) {
+            this.endDrag();
+            this.drag = { window: w, candidate: null, shown: null, cancel: null };
+        }
+        const drag = this.drag;
+        const found = this.dropAt(w, this.workspace.cursorPos);
+        if (drag.shown && found && sameDrop(found, drag.shown)) {
+            return; // still on the place that shows
+        }
+        // Moved on: what showed is taken away, and the pointer has to rest again.
+        if (drag.cancel) {
+            drag.cancel();
+            drag.cancel = null;
+        }
+        if (drag.shown) {
+            drag.shown = null;
+            this.publishDrop();
+        }
+        drag.candidate = found;
+        if (found) {
+            drag.cancel = this.after(DROP_HOVER_MS, () => {
+                if (this.drag === drag && drag.candidate === found) {
+                    drag.cancel = null;
+                    drag.shown = found;
+                    this.publishDrop();
+                }
+            });
+        }
+    }
+
+    endDrag() {
+        const drag = this.drag;
+        this.drag = null;
+        if (drag && drag.cancel) {
+            drag.cancel();
+        }
+        if (drag && drag.shown) {
+            this.publishDrop();
+        }
+    }
+
+    publishDrop() {
+        const shown = this.drag ? this.drag.shown : null;
+        this.registry.drop = shown ? { kind: shown.kind, x: shown.place.x, y: shown.place.y, width: shown.place.width, height: shown.place.height } : null;
+        if (this.registry.onDrop) {
+            this.registry.onDrop();
+        }
+    }
+
+    // What dropping `w` at `pos` would do: { kind: "left" | "right" | "stack", target,
+    // place }, where place is the rectangle `w` would get; or null.
+    dropAt(w, pos) {
+        const ws = this.workspace;
+        const own = this.model.stackOf(id(w));
+        let target = null;
+        // On a strip of tabs: the stack it belongs to.
+        for (const strip of this.registry.strips || []) {
+            if (contains(strip, pos)) {
+                const top = strip.tabs.find(t => t.top);
+                target = top ? top.window : null;
+                if (!target || (own && own.members.includes(id(target)))) {
+                    return null;
+                }
+                return this.stackDrop(w, target);
+            }
+        }
+        const order = ws.stackingOrder;
+        for (let i = order.length - 1; i >= 0 && !target; i--) {
+            const o = order[i];
+            if (o === w || o.deleted || o.minimized || o.pid === -1 || !onCurrentDesktop(o, ws)
+                || (own && own.members.includes(id(o))) || !contains(rect(o.frameGeometry), pos)) {
+                continue;
+            }
+            target = o; // the window the pointer is over, whatever it is
+        }
+        if (!target || !this.eligible(target) || this.model.topOf(id(target)) !== id(target)
+            || target.fullScreen || target.output !== w.output) {
+            return null;
+        }
+        const g = rect(target.frameGeometry);
+        const across = (pos.x - g.x) / g.width;
+        const side = across < 1 / 3 ? "left" : across > 2 / 3 ? "right" : null;
+        // A pair holds two: onto a member of a pair a window can only be stacked. Its
+        // own partner is different: the pair ends when the window is dragged out, so
+        // the two can be paired the other way round, or stacked.
+        const targetPair = this.model.pairOf(id(target));
+        if (!side || (targetPair && targetPair !== this.model.pairOf(id(w)))) {
+            return this.stackDrop(w, target);
+        }
+        const area = rect(ws.clientArea(this.maximizeArea, target));
+        const half = Math.round(area.width / 2);
+        const place = side === "left" ? { x: area.x, y: area.y, width: half, height: area.height }
+            : { x: area.x + half, y: area.y, width: area.width - half, height: area.height };
+        return { kind: side, target, place };
+    }
+
+    stackDrop(w, target) {
+        // A window that will still be in a stack of its own after the drag cannot join
+        // another: a floating stack is moved as a whole.
+        const own = this.model.stackOf(id(w));
+        if (own && !own.fill && !this.model.pairOf(id(w))) {
+            return null;
+        }
+        const targetPair = this.model.pairOf(id(target));
+        const pair = targetPair && targetPair === this.model.pairOf(id(w)) ? null : targetPair;
+        const stack = this.model.stackOf(id(target));
+        let place = rect(target.frameGeometry);
+        if (targetPair && !pair) {
+            // Its own partner will have the whole working area once the pair has ended.
+            place = rect(this.workspace.clientArea(this.maximizeArea, target));
+        } else if (pair && pair.places && pair.places[id(target)]) {
+            place = pair.places[id(target)];
+        } else if (stack && (stack.fill || target.maximizeMode === MAXIMIZE_FULL) || target.maximizeMode === MAXIMIZE_FULL) {
+            place = rect(this.workspace.clientArea(this.maximizeArea, target));
+        }
+        return { kind: "stack", target, place };
+    }
+
+    applyDrop(w, drop) {
+        const target = drop.target;
+        if (w.deleted || target.deleted || w.tile) {
+            return false; // gone, or KWin's own tiling took the window at a screen edge
+        }
+        this.log(`${w.caption} was dropped on ${target.caption}: ${drop.kind}`);
+        if (drop.kind !== "stack") {
+            return this.pair(w, target, drop.kind);
+        }
+        if (this.kept && this.kept.window === target) {
+            // Stacked onto its former partner, the two fill the working area.
+            if (!this.stackOnto(w, target)) {
+                return false;
+            }
+            const stack = this.model.stackOf(id(w));
+            stack.fill = true;
+            this.scheduleSync(stack);
+            return true;
+        }
+        return this.stackOnto(w, target);
+    }
+
+    // The end of a drag for the pair or stack the window was in.
+    settleDrag(w) {
         const mode = this.interaction.get(id(w));
         this.interaction.delete(id(w));
         this.refreshStrips();
@@ -966,7 +1162,18 @@ export class Controller {
             if (mine && mine.geometry) {
                 this.setGeometry(w, shapeAtDrop(requested ?? rect(w.frameGeometry), mine.geometry, this.workspace.cursorPos));
             }
-            this.expand(partner, before);
+            if (this.dropping && this.dropping.target === partner) {
+                // `w` is being dropped back onto its partner, to swap sides or to stack.
+                // The partner is not maximized in between: KWin would apply that after
+                // the new arrangement had been made. What it was like before the pair
+                // is kept for when the new arrangement ends.
+                this.kept = { window: partner, before };
+                if (before) {
+                    this.before.set(id(partner), before);
+                }
+            } else {
+                this.expand(partner, before);
+            }
         }
     }
 
@@ -1160,9 +1367,6 @@ export class Controller {
         }
         {
             const links = [];
-            this.connect(links, w.interactiveMoveResizeStarted, () => this.onMoveResizeStarted(w));
-            this.connect(links, w.interactiveMoveResizeStepped, g => this.onMoveResizeStepped(w, g));
-            this.connect(links, w.interactiveMoveResizeFinished, () => this.onMoveResizeFinished(w));
             this.connect(links, w.maximizedChanged, () => this.onPresentationChanged(w));
             this.connect(links, w.fullScreenChanged, () => this.onPresentationChanged(w));
             this.connect(links, w.tileChanged, () => this.onTileChanged(w));
@@ -1223,6 +1427,14 @@ function shapeAtDrop(drop, floating, cursor) {
 // so on a scaled screen a window does not end up at exactly the numbers it was given.
 function nearSize(p, q) {
     return Math.abs(p.width - q.width) < 2 && Math.abs(p.height - q.height) < 2;
+}
+
+function contains(r, pos) {
+    return pos.x >= r.x && pos.x < r.x + r.width && pos.y >= r.y && pos.y < r.y + r.height;
+}
+
+function sameDrop(p, q) {
+    return p.kind === q.kind && p.target === q.target;
 }
 
 function intersects(p, q) {

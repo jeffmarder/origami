@@ -28,7 +28,7 @@ const SIGNALS = ["interactiveMoveResizeStarted", "interactiveMoveResizeStepped",
     "outputChanged", "maximizedAboutToChange", "minimizedChanged"];
 
 // Signals the controller connects on every ordinary window, paired or not.
-const WATCHED = 3;
+const WATCHED = 6;
 
 let nextId = 1;
 

@@ -10,10 +10,11 @@ working it is built for:
 1. **One thing on screen at a time.** An application opens maximized. Most of the time
    that is all there is to it.
 2. **Alt+Tab moves between things.** Usually a thing is one window, as it always was.
-3. **Now and then, two windows belong together.** One shortcut puts them side by side
-   as a pair. From then on the pair is one thing: Alt+Tab shows it as one entry, going
+3. **Now and then, two windows belong together.** Dragging one onto the side of the
+   other, or one shortcut, puts them side by side as a pair. From then on the pair is one thing: Alt+Tab shows it as one entry, going
    to one window brings up both, and dragging the edge between them resizes both.
-4. **Or several windows share a place.** Another shortcut stacks a window onto another,
+4. **Or several windows share a place.** Dragging a window onto the middle of another,
+   or another shortcut, stacks it onto the other,
    with a strip of tabs to move between them, the way tabs share a browser window. A
    stack can fill the screen or be one half of a pair.
 5. **Everything else is as before.** Floating windows, dialogs, virtual desktops, the
@@ -85,6 +86,18 @@ place, and while the edge of its pair is being dragged. In a pair the strip take
 top 30 pixels of the stack's half, and for a stack that fills the screen the top 30
 pixels of the working area. A stack that floats has the strip above it when there is
 room there.
+
+**With the mouse.** Drag a window by its title bar over another window and hold it
+still for a moment. The place it would take is highlighted; let go to take it.
+
+- Over the left or right third of the other window: the two are paired, with the dragged
+  window on that side.
+- Over the middle: the dragged window is stacked onto the other. Over a strip of tabs,
+  or over a window that is in a pair already, it is always stacked.
+- A member of a pair dragged onto the far side of its partner swaps the two; dragged
+  onto the middle, the pair becomes a stack.
+- A drag that does not rest, or a drop where nothing is highlighted, is an ordinary
+  move. The wait is about a third of a second.
 
 **Arrangements in Alt+Tab.** A pair takes one entry in the window switcher, drawn with
 both windows and both application icons. A stack takes one entry too, with the icons of
@@ -247,6 +260,7 @@ Settings are in `kwinrc`, group `[Script-origami]`. There is no settings page ye
 | `pairSwitcher` | `true` | A pair or a stack takes one entry in the window switcher; meant for the Origami switcher layout |
 | `pairHighlight` | `true` | The Origami switcher layout highlights both members of a selected pair |
 | `pairChooser` | `true` | The pair shortcut opens the chooser, if the Origami Chooser effect is running |
+| `dragDrop` | `true` | A window dragged onto another and held there can be dropped to pair or stack the two |
 
 Default float list: `dolphin, kcalc, systemsettings, spectacle, yakuake, krunner,
 plasmashell, polkit-kde-authentication-agent-1, xwaylandvideobridge,
@@ -276,8 +290,9 @@ A change to `focus` or `floatClasses` applies to windows opened afterwards. A ch
   next and previous still work there.
 - A window in a stack that keeps changing its own size is put back each time, without
   the limit of three tries that a pair has.
-- A stack cannot be made or changed with the mouse yet, apart from clicking its tabs and
-  dragging a window out of a pair.
+- Tabs cannot be dragged: a window leaves a stack by its own title bar or the shortcut.
+- A drop at the very edge of the screen, where KWin's own tiling takes the window, is
+  left to KWin.
 - How the strip of tabs behaves in the Overview and with more than one screen has not
   been looked at.
 - Not tested: KDE Activities, XWayland applications, fractional scaling, the lock screen,

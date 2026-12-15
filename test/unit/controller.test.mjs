@@ -777,7 +777,7 @@ test("stopping stops watching every window", () => {
     const { ws, c } = focused();
     const a = ws.open("A");
     ws.open("B");
-    assert.equal(a.allLinked, 3);
+    assert.equal(a.allLinked, 6);
     c.stop();
     assert.equal(a.allLinked, 0);
 });
@@ -1390,4 +1390,182 @@ test("a window taken out of a stack in a pair stays in front of the pair", () =>
     c.unpairActive();
     assert.equal(ws.stackingOrder.at(-1), d);
     assert.equal(ws.activeWindow, d);
+});
+
+// --- Dragging a window onto another ----------------------------------------------------
+
+// A timer the test fires by hand: rest() stands for the pointer resting long enough.
+function dragging(config = {}) {
+    const ws = new FakeWorkspace();
+    const registry = { entries: {}, strips: [], drop: null };
+    let pending = null;
+    const after = (ms, f) => { pending = f; return () => { if (pending === f) pending = null; }; };
+    const c = new Controller({ workspace: ws, maximizeArea: 2, registry, after,
+        config: makeConfig({ focus: false, pairChooser: false, ...config }) });
+    c.start();
+    const rest = () => { const f = pending; pending = null; if (f) f(); return f !== null; };
+    return { ws, c, registry, rest };
+}
+
+// Drag `w` so that the pointer ends at (x, y), resting there if `rest` is given, and drop.
+function dragTo(ws, w, x, y, rest = null) {
+    w.move = true;
+    w.interactiveMoveResizeStarted.emit();
+    w.geometry = { ...w.geometry, x: x - 50, y: y - 10 };
+    ws.cursorPos = { x, y };
+    w.interactiveMoveResizeStepped.emit(w.geometry);
+    const shown = rest ? (rest(), ws.shownDrop()) : null;
+    w.move = false;
+    w.interactiveMoveResizeFinished.emit();
+    return shown;
+}
+
+function twoFree(config) {
+    const s = dragging(config);
+    s.ws.shownDrop = () => s.registry.drop && { ...s.registry.drop };
+    s.a = s.ws.open("A", { x: 100, y: 100, width: 900, height: 600 });
+    s.b = s.ws.open("B", { x: 1100, y: 500, width: 400, height: 300 });
+    return s;
+}
+
+test("a window dragged across another without resting is only moved", () => {
+    const { ws, c, a, b } = twoFree();
+    dragTo(ws, b, 200, 300);
+    assert.equal(c.model.pairs.length + c.model.stacks.length, 0);
+    assert.deepEqual(b.frameGeometry, { x: 150, y: 290, width: 400, height: 300 });
+    assert.deepEqual(a.frameGeometry, { x: 100, y: 100, width: 900, height: 600 });
+});
+
+test("resting on the left third shows the left half and dropping pairs on that side", () => {
+    const { ws, c, a, b, rest } = twoFree();
+    const shown = dragTo(ws, b, 200, 300, rest);
+    assert.deepEqual(shown, { kind: "left", x: 0, y: 0, width: 960, height: 1080 });
+    assert.deepEqual(b.frameGeometry, LEFT);
+    assert.deepEqual(a.frameGeometry, RIGHT);
+    assert.equal(c.registry.drop, null, "the place is taken away after the drop");
+});
+
+test("the right third pairs on the right, the middle stacks", () => {
+    let s = twoFree();
+    assert.equal(dragTo(s.ws, s.b, 900, 300, s.rest).kind, "right");
+    assert.deepEqual(s.b.frameGeometry, RIGHT);
+    assert.deepEqual(s.a.frameGeometry, LEFT);
+    s = twoFree();
+    const shown = dragTo(s.ws, s.b, 550, 300, s.rest);
+    assert.deepEqual(shown, { kind: "stack", x: 100, y: 100, width: 900, height: 600 });
+    assert.equal(s.c.model.stacks.length, 1);
+    assert.deepEqual(s.b.frameGeometry, s.a.frameGeometry);
+});
+
+test("moving on after the place showed takes it away; the drop is then a plain move", () => {
+    const { ws, c, b, rest, registry } = twoFree();
+    b.move = true;
+    b.interactiveMoveResizeStarted.emit();
+    ws.cursorPos = { x: 200, y: 300 };
+    b.interactiveMoveResizeStepped.emit(b.geometry);
+    rest();
+    assert.equal(registry.drop.kind, "left");
+    ws.cursorPos = { x: 1500, y: 900 }; // off the other window
+    b.interactiveMoveResizeStepped.emit(b.geometry);
+    assert.equal(registry.drop, null);
+    assert.equal(rest(), false, "nothing is waiting to show");
+    b.move = false;
+    b.interactiveMoveResizeFinished.emit();
+    assert.equal(c.model.pairs.length, 0);
+});
+
+test("onto a member of a pair a window can only be stacked, into that half", () => {
+    const { ws, c, a, b, rest } = twoFree();
+    dragTo(ws, b, 200, 300, rest); // B | A
+    const d = ws.open("D", { x: 700, y: 700, width: 300, height: 200 });
+    const shown = dragTo(ws, d, 1000, 400, rest); // the left third of A, which is on the right
+    assert.deepEqual(shown, { kind: "stack", x: 960, y: 0, width: 960, height: 1080 });
+    assert.equal(c.model.stacks.length, 1);
+    assert.deepEqual(d.frameGeometry, { x: 960, y: 30, width: 960, height: 1050 });
+    assert.deepEqual(b.frameGeometry, LEFT);
+    assert.equal(c.model.pairs.length, 1);
+});
+
+test("dropping on a strip of tabs adds the window to that stack", () => {
+    const { ws, c, a, b, rest } = twoFree();
+    dragTo(ws, b, 200, 300, rest);
+    const d = ws.open("D", { x: 700, y: 700, width: 300, height: 200 });
+    dragTo(ws, d, 1500, 400, rest);
+    const e = ws.open("E", { x: 300, y: 700, width: 300, height: 200 });
+    assert.equal(dragTo(ws, e, 1200, 15, rest).kind, "stack");
+    assert.equal(c.model.stacks[0].members.length, 3);
+    assert.deepEqual(e.frameGeometry, { x: 960, y: 30, width: 960, height: 1050 });
+});
+
+test("a member dragged onto the far third of its partner swaps the sides", () => {
+    const { ws, c, a, b, rest } = twoFree();
+    dragTo(ws, b, 200, 300, rest); // B | A
+    assert.equal(dragTo(ws, b, 1800, 500, rest).kind, "right");
+    assert.equal(c.model.pairs.length, 1);
+    assert.deepEqual(b.frameGeometry, RIGHT);
+    assert.deepEqual(a.frameGeometry, LEFT);
+});
+
+test("a member dragged onto the middle of its partner turns the pair into a stack", () => {
+    const { ws, c, a, b, rest } = twoFree();
+    dragTo(ws, b, 200, 300, rest); // B | A
+    assert.deepEqual(dragTo(ws, b, 1440, 500, rest), { kind: "stack", x: 0, y: 0, width: 1920, height: 1080 });
+    assert.equal(c.model.pairs.length, 0);
+    assert.equal(c.model.stacks.length, 1);
+    assert.deepEqual(b.frameGeometry, FILL);
+    assert.deepEqual(a.frameGeometry, FILL);
+});
+
+test("nothing is offered over a dialog, a fullscreen window, or with the setting off", () => {
+    let s = twoFree();
+    s.ws.open("dialog", { x: 0, y: 0, width: 1900, height: 1000 }, { transient: true });
+    s.ws.activate(s.b);
+    assert.equal(dragTo(s.ws, s.b, 200, 300, s.rest), null);
+    s = twoFree();
+    s.a.fullScreen = true;
+    assert.equal(dragTo(s.ws, s.b, 200, 300, s.rest), null);
+    s = twoFree({ dragDrop: false });
+    assert.equal(dragTo(s.ws, s.b, 200, 300, s.rest), null);
+    assert.equal(s.c.model.pairs.length, 0);
+});
+
+test("a window taken by KWin's own tiling at the drop is left to it", () => {
+    const { ws, c, b, rest } = twoFree();
+    b.move = true;
+    b.interactiveMoveResizeStarted.emit();
+    ws.cursorPos = { x: 200, y: 300 };
+    b.interactiveMoveResizeStepped.emit(b.geometry);
+    rest();
+    b.tile = {};
+    b.move = false;
+    b.interactiveMoveResizeFinished.emit();
+    assert.equal(c.model.pairs.length, 0);
+});
+
+test("closing the window under the pointer takes the offered place away", () => {
+    const { ws, a, b, rest, registry } = twoFree();
+    b.move = true;
+    b.interactiveMoveResizeStarted.emit();
+    ws.cursorPos = { x: 200, y: 300 };
+    b.interactiveMoveResizeStepped.emit(b.geometry);
+    rest();
+    assert.notEqual(registry.drop, null);
+    ws.close(a);
+    assert.equal(registry.drop, null);
+});
+
+test("swapping sides by dragging does not leave the partner maximized (KWin applies maximize later)", () => {
+    const { ws, c, a, b, rest } = twoFree();
+    dragTo(ws, b, 200, 300, rest); // B | A
+    ws.deferred = [];
+    dragTo(ws, b, 1800, 500, rest);
+    ws.flush(); ws.flush();
+    assert.equal(a.maximizeMode, 0);
+    assert.equal(c.model.pairs[0].suspended, false);
+    assert.deepEqual(a.frameGeometry, LEFT);
+    assert.deepEqual(b.frameGeometry, RIGHT);
+    // Separated, A goes back to where it was before the first pair.
+    c.unpairActive();
+    ws.flush();
+    assert.deepEqual(a.frameGeometry, { x: 100, y: 100, width: 900, height: 600 });
 });

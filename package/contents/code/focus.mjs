@@ -31,11 +31,11 @@ export function classMatches(list, windowClass) {
 }
 
 export function makeConfig({ focus = true, floatClasses = DEFAULT_FLOAT_CLASSES, pairSwitcher = true, pairHighlight = true,
-    pairChooser = true } = {}) {
+    pairChooser = true, dragDrop = true } = {}) {
     return {
         focus: focus === true || focus === "true",
-        // One entry per pair in the window switcher. Only looks right with the switcher
-        // layout that comes with this script, so it is off unless asked for.
+        // One entry per pair or stack in the window switcher. Meant for the switcher
+        // layout that comes with this script, which draws all the windows of an entry.
         pairSwitcher: pairSwitcher === true || pairSwitcher === "true",
         // The switcher layout highlights both members of a selected pair. For people
         // who have turned off KWin's "show selected window".
@@ -43,6 +43,8 @@ export function makeConfig({ focus = true, floatClasses = DEFAULT_FLOAT_CLASSES,
         // The pair shortcut opens the chooser, if the chooser effect is running. Off:
         // it pairs with the window that was active before, as it does without the effect.
         pairChooser: pairChooser === true || pairChooser === "true",
+        // A window dragged onto another and held there can be dropped to pair or stack.
+        dragDrop: dragDrop === true || dragDrop === "true",
         floatClasses: typeof floatClasses === "string" ? parseClassList(floatClasses) : floatClasses.slice(),
     };
 }

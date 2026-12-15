@@ -16,6 +16,21 @@ Item {
     // Where the controller wants strips of tabs, one per stack that shows.
     property var strips: []
 
+    // Where a window being dragged would land if it were dropped now, or null.
+    property var drop: null
+
+    Timer {
+        id: hover
+        property var then: null
+        onTriggered: {
+            const f = then;
+            then = null;
+            if (f) {
+                f();
+            }
+        }
+    }
+
     // Settings live in kwinrc, group [Script-origami]:
     //   focus         true or false: open ordinary application windows maximized
     //   floatClasses  window classes to leave floating, separated by commas or spaces
@@ -23,6 +38,8 @@ Item {
     //                 for the "Origami" switcher layout, which draws both members
     //   pairHighlight true or false: that layout highlights both members of a selected pair
     //   pairChooser   true or false: the pair shortcut opens the chooser, if its effect runs
+    //   dragDrop      true or false: a window dragged onto another and held there can be
+    //                 dropped to pair or stack the two
     function readConfig() {
         return Focus.makeConfig({
             focus: KWin.readConfig("focus", true),
@@ -30,6 +47,7 @@ Item {
             pairSwitcher: KWin.readConfig("pairSwitcher", true),
             pairHighlight: KWin.readConfig("pairHighlight", true),
             pairChooser: KWin.readConfig("pairChooser", true),
+            dragDrop: KWin.readConfig("dragDrop", true),
         });
     }
 
@@ -41,13 +59,104 @@ Item {
             config: readConfig(),
             defer: f => Qt.callLater(f),
             registry: Shared.registry,
+            after: (ms, f) => {
+                hover.interval = ms;
+                hover.then = f;
+                hover.restart();
+                return () => {
+                    if (hover.then === f) {
+                        hover.stop();
+                        hover.then = null;
+                    }
+                };
+            },
         });
+        Shared.registry.onDrop = () => { root.drop = Shared.registry.drop; };
         Shared.registry.onStrips = () => { root.strips = Shared.registry.strips; };
         controller.start();
     }
     Component.onDestruction: {
         controller.stop();
         Shared.registry.onStrips = null;
+        Shared.registry.onDrop = null;
+    }
+
+    // The place a dragged window would take, shown while the pointer rests on another
+    // window. Like the strips it is a window of the script's own, above everything.
+    Window {
+        id: dropTarget
+
+        property var handle: null
+        readonly property var spec: root.drop
+
+        title: "origami-drop"
+        flags: Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
+        color: "transparent"
+        // Shown and hidden by hand: a binding on `visible` did nothing here. Qt holds
+        // back a window declared inside an Item that is itself in no window, and the
+        // root of a KWin script is such an Item (seen in the sandbox, Qt 6.11).
+        visible: false
+        x: spec ? spec.x : 0
+        y: spec ? spec.y : 0
+        width: spec ? spec.width : 1
+        height: spec ? spec.height : 1
+
+        function place() {
+            if (handle && spec) {
+                handle.frameGeometry = Qt.rect(spec.x, spec.y, spec.width, spec.height);
+            }
+        }
+        onSpecChanged: {
+            if (spec) {
+                show();
+                place();
+            } else {
+                hide();
+            }
+        }
+
+        Connections {
+            target: Workspace
+            function onWindowAdded(w) {
+                if (w.pid === -1 && w.caption === dropTarget.title) {
+                    w.skipTaskbar = true;
+                    w.skipSwitcher = true;
+                    w.skipPager = true;
+                    dropTarget.handle = w;
+                    dropTarget.place();
+                }
+            }
+            function onWindowRemoved(w) {
+                if (w === dropTarget.handle) {
+                    dropTarget.handle = null;
+                }
+            }
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: Kirigami.Units.smallSpacing * 2
+            radius: Kirigami.Units.smallSpacing * 2
+            color: Qt.alpha(Kirigami.Theme.highlightColor, 0.3)
+            border.width: 2
+            border.color: Kirigami.Theme.highlightColor
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: label.implicitWidth + Kirigami.Units.gridUnit * 2
+                height: label.implicitHeight + Kirigami.Units.gridUnit
+                radius: height / 2
+                color: Kirigami.Theme.backgroundColor
+                Text {
+                    id: label
+                    anchors.centerIn: parent
+                    color: Kirigami.Theme.textColor
+                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.3
+                    textFormat: Text.PlainText
+                    text: !dropTarget.spec ? "" : dropTarget.spec.kind === "stack" ? "Stack here, in tabs" : "Pair side by side"
+                }
+            }
+        }
     }
 
     // A strip of tabs is a window of the script's own. KWin shows such windows above
