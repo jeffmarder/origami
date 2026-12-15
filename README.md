@@ -240,6 +240,7 @@ says what it changes.
 | Show the next window of the active window's stack | Meta+Alt+] | Origami: Next Window of the Stack |
 | Show the previous window of the active window's stack | Meta+Alt+[ | Origami: Previous Window of the Stack |
 | Take the active window out of its stack; if it is in none, separate its pair | Meta+Alt+U | Origami: Take Active Window out of Its Stack, or Separate Its Pair |
+| Swap the sides of the active window's pair | Meta+Alt+X | Origami: Swap the Sides of the Pair |
 | Go to the other window of the active window's pair | Meta+Alt+O | Origami: Switch to the Other Window of the Pair |
 | Separate every pair and stack | Meta+Alt+Backspace | Origami: Dissolve All Arrangements |
 

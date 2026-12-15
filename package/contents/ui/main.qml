@@ -315,6 +315,12 @@ Item {
         onActivated: root.controller.unpairActive()
     }
     ShortcutHandler {
+        name: "OrigamiSwapPair"
+        text: "Origami: Swap the Sides of the Pair"
+        sequence: "Meta+Alt+X"
+        onActivated: root.controller.swapPair()
+    }
+    ShortcutHandler {
         name: "OrigamiSwitchInPair"
         text: "Origami: Switch to the Other Window of the Pair"
         sequence: "Meta+Alt+O"

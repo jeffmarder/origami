@@ -35,6 +35,18 @@ test("pair lifecycle in the sandbox compositor", async t => {
         assert.deepEqual(s.C.geo, start.C.geo);
     });
 
+    await t.test("the swap shortcut exchanges the sides, and again puts them back", async () => {
+        await kwin.shortcut("OrigamiSwapPair");
+        let s = await kwin.state();
+        assert.deepEqual(s.B.geo, LEFT);
+        assert.deepEqual(s.A.geo, RIGHT);
+        assert.equal(s.active, "B");
+        await kwin.shortcut("OrigamiSwapPair");
+        s = await kwin.state();
+        assert.deepEqual(s.A.geo, LEFT);
+        assert.deepEqual(s.B.geo, RIGHT);
+    });
+
     await t.test("an unrelated window on top leaves the pair alone", async () => {
         await kwin.activate("C");
         await kwin.onWindow("C", "w.setMaximize(true, true);");

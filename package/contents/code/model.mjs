@@ -167,6 +167,14 @@ export class Model {
         return pair;
     }
 
+    // The two members change places; each keeps the share of the area it had.
+    swap(pair) {
+        const a = pair.a;
+        pair.a = pair.b;
+        pair.b = a;
+        pair.ratio = clampRatio(1 - pair.ratio);
+    }
+
     setRatio(pair, ratio) {
         pair.ratio = clampRatio(ratio);
     }

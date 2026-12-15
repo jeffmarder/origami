@@ -176,3 +176,13 @@ test("dissolving all stacks leaves pairs alone", () => {
     assert.equal(pair.b, "r", "the top at that moment keeps the half");
     assert.equal(m.pairs.length, 1);
 });
+
+test("swapping a pair exchanges the members and keeps each one's share", () => {
+    const m = new Model();
+    const pair = m.createPair("a", "b", { ratio: 0.3 });
+    m.swap(pair);
+    assert.deepEqual([pair.a, pair.b], ["b", "a"]);
+    assert.ok(Math.abs(pair.ratio - 0.7) < 1e-9);
+    assert.equal(m.pairOf("a"), pair);
+    assert.equal(m.partnerOf("a"), "b");
+});

@@ -199,6 +199,21 @@ export class Controller {
         return true;
     }
 
+    // The two windows of the active window's pair change sides. Each keeps its width,
+    // and a stack goes with the window it is under.
+    swapPair() {
+        const active = this.workspace.activeWindow;
+        const pair = active && this.model.pairOfPlace(id(active));
+        if (!pair || pair.suspended) {
+            this.log("swap: the active window is not in a pair that shows");
+            return false;
+        }
+        this.model.swap(pair);
+        this.updateSwitcher(pair);
+        this.log(`pair ${pair.id}: swapped sides`);
+        return this.apply(pair);
+    }
+
     // Move the focus to the other member of the active window's pair. With one entry per
     // pair in the window switcher, this is how the keyboard reaches the other member.
     switchInPair() {

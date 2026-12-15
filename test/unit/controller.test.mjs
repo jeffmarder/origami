@@ -1569,3 +1569,33 @@ test("swapping sides by dragging does not leave the partner maximized (KWin appl
     ws.flush();
     assert.deepEqual(a.frameGeometry, { x: 100, y: 100, width: 900, height: 600 });
 });
+
+test("the swap shortcut exchanges the sides and keeps each window's width", () => {
+    const { ws, c, a, b } = paired();
+    a.userResize({ x: 0, y: 0, width: 700, height: 1080 });
+    assert.equal(c.swapPair(), true);
+    assert.deepEqual(b.frameGeometry, { x: 0, y: 0, width: 1220, height: 1080 });
+    assert.deepEqual(a.frameGeometry, { x: 1220, y: 0, width: 700, height: 1080 });
+    assert.equal(ws.activeWindow, b, "the focus stays where it was");
+    c.swapPair();
+    assert.deepEqual(a.frameGeometry, { x: 0, y: 0, width: 700, height: 1080 });
+    ws.open("free");
+    assert.equal(c.swapPair(), false, "a window that is in no pair");
+});
+
+test("swapping takes a stack along with its half, tabs included", () => {
+    const { c, a, b, d } = stackedInPair();
+    c.swapPair();
+    assert.deepEqual(a.frameGeometry, RIGHT);
+    assert.deepEqual(d.frameGeometry, { x: 0, y: 30, width: 960, height: 1050 });
+    assert.deepEqual(b.frameGeometry, d.frameGeometry);
+    assert.deepEqual(strips(c), [{ x: 0, y: 0, width: 960, height: 30, tabs: "B C*" }]);
+});
+
+test("swapping a pair that is set aside does nothing", () => {
+    const { c, a, b } = paired();
+    b.setMaximize(true, true);
+    assert.equal(c.swapPair(), false);
+    b.setMaximize(false, false);
+    assert.deepEqual(a.frameGeometry, LEFT);
+});
